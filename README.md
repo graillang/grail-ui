@@ -25,6 +25,18 @@ REV=$(git ls-remote https://github.com/sashaduke/grail-ui.git HEAD | cut -f1)
 grail add --git https://github.com/sashaduke/grail-ui.git --rev "$REV" grail-ui
 ```
 
+## Optional text package
+
+[grail-ui-text](text/) shapes and rasterizes small horizontal labels using
+HarfBuzz. It is separate so geometry-only users do not link a font engine.
+Grail resolves Git packages at the repository root, so a `text-v*` tag points
+at the exact `text/` subtree, including its manifest and license. Pin that
+revision as a second dependency if your build provides the native libraries:
+
+```sh
+grail add --git https://github.com/sashaduke/grail-ui.git --tag text-v0.1.0 grail-ui-text
+```
+
 ## Engineering direction
 
 - **Typography.** Measure and draw the same shaped glyph runs. Support fallback,

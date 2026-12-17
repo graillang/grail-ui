@@ -1,0 +1,261 @@
+module ui_type;
+use strings;
+
+// Physical pixels per em, OpenType wght and tabular figures (tnum).
+@copy pub struct Style {
+    pub px: f64,
+    pub weight: f64,
+    pub tabular: bool
+}
+
+// Straight white RGBA. Place the top left at (pen + left, baseline - top).
+pub struct Run {
+    pub rgba: u8[],
+    pub w: i64,
+    pub h: i64,
+    pub left: i64,
+    pub top: i64,
+    pub advance: f64,
+    pub glyphs: u64
+}
+
+@c struct Variation {
+    tag: u32,
+    value: f32
+}
+@c struct Feature {
+    tag: u32,
+    value: u32,
+    start: u32,
+    end: u32
+}
+@c struct Info {
+    glyph: u32,
+    mask: u32,
+    cluster: u32,
+    var1: u32,
+    var2: u32
+}
+@c struct Position {
+    dx: i32,
+    dy: i32,
+    x: i32,
+    y: i32,
+    var: u32
+}
+@c struct Extents {
+    x: i32,
+    y: i32,
+    w: u32,
+    h: u32,
+    stride: u32
+}
+
+extern "C" lib "harfbuzz" fn hb_blob_create_or_fail(
+    data: CPtr,
+    length: u32,
+    mode: i32,
+    user: CPtr,
+    destroy: CPtr
+) -> CPtr;
+extern "C" lib "harfbuzz" fn hb_blob_destroy(blob: CPtr);
+extern "C" lib "harfbuzz" fn hb_face_create_or_fail(blob: CPtr, index: u32) -> CPtr;
+extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
+extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
+extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
+extern "C" lib "harfbuzz" fn hb_font_set_scale(font: CPtr, x: i32, y: i32);
+extern "C" lib "harfbuzz" fn hb_font_set_variations(font: CPtr, axes: Variation, count: u32);
+extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
+extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
+extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
+    buf: CPtr,
+    text: CPtr,
+    length: i32,
+    offset: u32,
+    size: i32
+);
+extern "C" lib "harfbuzz" fn hb_buffer_guess_segment_properties(buf: CPtr);
+extern "C" lib "harfbuzz" fn hb_buffer_allocation_successful(buf: CPtr) -> i32;
+extern "C" lib "harfbuzz" fn hb_shape_full(
+    font: CPtr,
+    buf: CPtr,
+    features: Feature,
+    count: u32,
+    shapers: CPtr
+) -> i32;
+extern "C" lib "harfbuzz" fn hb_buffer_get_length(buf: CPtr) -> u32;
+extern "C" lib "harfbuzz" fn hb_buffer_get_glyph_infos(buf: CPtr, count: CPtr) -> CPtr;
+extern "C" lib "harfbuzz" fn hb_buffer_get_glyph_positions(buf: CPtr, count: CPtr) -> CPtr;
+
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_create_or_fail() -> CPtr;
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_destroy(draw: CPtr);
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_set_transform(
+    draw: CPtr,
+    xx: f32,
+    yx: f32,
+    xy: f32,
+    yy: f32,
+    dx: f32,
+    dy: f32
+);
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_glyph_or_fail(
+    draw: CPtr,
+    font: CPtr,
+    glyph: u32
+) -> i32;
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_render(draw: CPtr) -> CPtr;
+extern "C" lib "harfbuzz-raster" fn hb_raster_image_destroy(image: CPtr);
+extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_buffer(image: CPtr) -> CPtr;
+extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_extents(image: CPtr, extents: &mut Extents);
+
+// One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
+pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
+    if font.len() == 0 || font.len() > 67108864 || text.len() == 0 || text.len() > 1024 {
+        return None;
+    }
+    if !(style.px >= 1.0 && style.px <= 256.0 && style.weight >= 1.0 && style.weight <= 1000.0) {
+        return None;
+    }
+    if !text.is_utf8() {
+        return None;
+    }
+    // READONLY: the borrow encloses even the last native reference. No
+    // callback, retained state or borrowed storage in the returned Run.
+    unsafe {
+        blob := hb_blob_create_or_fail(
+            font.cptr(),
+            font.len().u32(),
+            1,
+            CPtr::null(),
+            CPtr::null()
+        );
+        if blob.is_null() {
+            return None;
+        }
+        defer hb_blob_destroy(blob);
+        face := hb_face_create_or_fail(blob, 0);
+        if face.is_null() {
+            return None;
+        }
+        defer hb_face_destroy(face);
+        f := hb_font_create(face);
+        defer hb_font_destroy(f);
+        scale := (style.px * 64.0 + 0.5).i32();
+        hb_font_set_scale(f, scale, scale);
+        wght := Variation { tag: 0x77676874, value: style.weight.f32() };
+        hb_font_set_variations(f, wght, 1);
+
+        buf := hb_buffer_create();
+        defer hb_buffer_destroy(buf);
+        n := text.len().i32();
+        hb_buffer_add_utf8(buf, text.cptr(), n, 0, n);
+        hb_buffer_guess_segment_properties(buf);
+        tnum := Feature { tag: 0x746e756d, value: 1, start: 0, end: 0xffffffff };
+        if hb_shape_full(f, buf, tnum, if style.tabular { 1 } else { 0 }, CPtr::null()) == 0 {
+            return None;
+        }
+        count := hb_buffer_get_length(buf).u64();
+        if count == 0 || count > 1024 || hb_buffer_allocation_successful(buf) == 0 {
+            return None;
+        }
+        // Both arrays have buffer length elements until the next mutation.
+        positions := hb_buffer_get_glyph_positions(buf, CPtr::null());
+        infos := hb_buffer_get_glyph_infos(buf, CPtr::null());
+        if infos.is_null() || positions.is_null() {
+            return None;
+        }
+        draw_run(f, infos.to_vec<Info>(count), positions.to_vec<Position>(count))
+    }
+}
+
+unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[]) -> Run? {
+    unsafe {
+        draw := hb_raster_draw_create_or_fail();
+        if draw.is_null() {
+            return None;
+        }
+        defer hb_raster_draw_destroy(draw);
+        mut pen: i64 = 0;
+        // Preserve the pen and glyph offsets in 26.6 until rasterization.
+        unit: f32 = 0.015625;
+        limit: i64 = 8192 * 64;
+        for i in infos.len() {
+            glyph := infos[i].glyph;
+            x := pen + positions[i].x.i64();
+            y := positions[i].y.i64();
+            pen = pen + positions[i].dx.i64();
+            if glyph == 0 || positions[i].dy != 0 || pen < 0 || pen > limit {
+                return None;
+            }
+            if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
+                return None;
+            }
+            hb_raster_draw_set_transform(
+                draw,
+                unit,
+                0.0,
+                0.0,
+                unit,
+                x.f32() * unit,
+                y.f32() * unit
+            );
+            if hb_raster_draw_glyph_or_fail(draw, font, glyph) == 0 {
+                return None;
+            }
+        }
+        image := hb_raster_draw_render(draw);
+        if image.is_null() {
+            return None;
+        }
+        defer hb_raster_image_destroy(image);
+        mut e: Extents;
+        hb_raster_image_get_extents(image, &mut e);
+        stride := e.stride.u64();
+        h := e.h.u64();
+        w := e.w.u64();
+        if w == 0 || h == 0 || stride < w || stride > 8192 || h > 1024 || stride * h > 2097152 {
+            return None;
+        }
+        data := hb_raster_image_get_buffer(image);
+        if data.is_null() {
+            return None;
+        }
+        // Draw images own stride * height bytes of A8 until image_destroy.
+        mask := data.to_vec<u8>(stride * h);
+        pixels(mask, e, pen, infos.len())
+    }
+}
+
+// HarfBuzz stores bottom row first. Ignore padding, and keep straight
+// white even in transparent texels so filtered edges can be tinted.
+fn pixels(mask: u8[], e: Extents, pen: i64, glyphs: u64) -> Run? {
+    w := e.w.u64();
+    h := e.h.u64();
+    mut rgba := u8[]::with_capacity(4 * w * h);
+    mut ink := false;
+    for row in h {
+        offset := (h - 1 - row) * e.stride.u64();
+        for col in w {
+            a := mask[offset + col];
+            ink = ink || a != 0;
+            rgba.push(255);
+            rgba.push(255);
+            rgba.push(255);
+            rgba.push(a);
+        }
+    }
+    if !ink {
+        return None;
+    }
+    Some(
+        Run {
+            rgba: rgba,
+            w: w.i64(),
+            h: h.i64(),
+            left: e.x.i64(),
+            top: e.y.i64() + h.i64(),
+            advance: pen.f64() / 64.0,
+            glyphs: glyphs,
+        }
+    )
+}
