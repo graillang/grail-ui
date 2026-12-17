@@ -1,0 +1,59 @@
+use host;
+use ui_type;
+
+fn ink(run: &ui_type::Run) -> u64 {
+    assert(run.w > 0 && run.h > 0);
+    assert(run.rgba.len() == (4 * run.w * run.h).u64());
+    mut total: u64 = 0;
+    mut edge := false;
+    for i in run.rgba.len() / 4 {
+        p := 4 * i;
+        assert(run.rgba[p] == 255 && run.rgba[p + 1] == 255 && run.rgba[p + 2] == 255);
+        a := run.rgba[p + 3];
+        total = total + a.u64();
+        edge = edge || (a > 0 && a < 255);
+    }
+    assert(edge);
+    total
+}
+
+fn main() {
+    path := host::env("ADWAITA_SANS_TTF");
+    font := if path.len() > 0 {
+        host::read_file(&path)
+    } else { host::read_file("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf") };
+    assert(font.len() > 0);
+    regular := ui_type::Style { px: 13.0, weight: 400.0, tabular: false };
+    factory := ui_type::raster(&font, "Factory", regular).expect("Factory");
+    user := ui_type::raster(&font, "User", regular).expect("User");
+    assert(factory.glyphs == 7 && user.glyphs == 4);
+    assert(factory.advance > 45.0 && factory.advance < 48.0);
+    assert(user.advance > 28.0 && user.advance < 30.0);
+    assert(factory.left == 1 && factory.top == 10 && factory.h > factory.top);
+    assert(ink(&factory) > ink(&user));
+    // F's top bar must precede the descender of y, even on padded rows.
+    assert(factory.rgba[3] > 0 && factory.rgba[((factory.h - 1) * factory.w * 4).u64() + 3] == 0);
+
+    composed := ui_type::raster(&font, "Café", regular).expect("UTF-8");
+    marks := ui_type::raster(&font, "Cafe\u{301}", regular).expect("combining mark");
+    assert(marks.glyphs == 4 && composed.glyphs == 4 && marks.advance == composed.advance);
+    assert(ink(&marks) == ink(&composed));
+    bold := ui_type::Style { px: 13.0, weight: 700.0, tabular: false };
+    heavy := ui_type::raster(&font, "Factory", bold).expect("wght");
+    assert(ink(&heavy) > ink(&factory));
+    scaled := ui_type::Style { px: 19.5, weight: 400.0, tabular: false };
+    large := ui_type::raster(&font, "Factory", scaled).expect("fractional scale");
+    assert(large.advance > 69.0 && large.advance < 71.0 && large.h > factory.h);
+    tab := ui_type::Style { px: 13.0, weight: 400.0, tabular: true };
+    ones := ui_type::raster(&font, "1111", tab).expect("tabular ones");
+    eights := ui_type::raster(&font, "8888", tab).expect("tabular eights");
+    assert(ones.advance == eights.advance);
+    assert(ones.advance > ui_type::raster(&font, "1111", regular).expect("proportional").advance);
+
+    malformed: [2]u8 = [0xc3, 0x28];
+    assert(ui_type::raster(&font, &malformed, regular).is_none());
+    assert(ui_type::raster("not a font", "User", regular).is_none());
+    assert(ui_type::raster(&font, "", regular).is_none());
+    assert(ui_type::raster(&font, " ", regular).is_none());
+    assert(ui_type::raster(&font, "A\u{10ffff}", regular).is_none());
+}
