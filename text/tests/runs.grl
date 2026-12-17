@@ -56,4 +56,38 @@ fn main() {
     assert(ui_type::raster(&font, "", regular).is_none());
     assert(ui_type::raster(&font, " ", regular).is_none());
     assert(ui_type::raster(&font, "A\u{10ffff}", regular).is_none());
+
+    // The text slice handed to raster must match the line and caret metrics.
+    text := "AV Café\r\n\n e\u{301}\n";
+    lines := ui_type::layout(&font, text, regular, 30.0);
+    assert(lines.len() == 5);
+    assert(lines[0].start == 0 && lines[0].end == 3 && lines[1].end == 8);
+    assert(lines[2].start == 10 && lines[2].end == 10 && lines[4].start == text.len());
+    assert(
+        lines[3].clusters.len() == 2
+            && lines[3].clusters[1].start == 12
+            && lines[3].clusters[1].end == 15
+    );
+    for i in lines.len() {
+        line := &lines[i];
+        mut x := 0.0;
+        mut at := line.start;
+        for j in line.clusters.len() {
+            c := line.clusters[j];
+            assert(c.start == at && c.end > at && c.x == x);
+            at = c.end;
+            x = x + c.advance;
+        }
+        assert(at == line.end && x == line.advance);
+        if line.end > line.start {
+            painted := ui_type::raster(&font, text[line.start..line.end], regular).expect(
+                "wrapped slice"
+            );
+            assert(painted.advance == line.advance);
+        }
+    }
+    tiny := ui_type::layout(&font, "e\u{301}\u{10ffff}A", regular, 0.0);
+    assert(tiny.len() == 3 && tiny[0].end == 3 && tiny[1].end == 7 && tiny[2].end == 8);
+    assert(ui_type::layout(&font, &malformed, regular, 10.0).len() == 0);
+    assert(ui_type::layout("bad", "abc", regular, 10.0).len() == 0);
 }
