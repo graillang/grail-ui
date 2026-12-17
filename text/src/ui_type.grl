@@ -5,7 +5,9 @@ use strings;
 @copy pub struct Style {
     pub px: f64,
     pub weight: f64,
-    pub tabular: bool
+    pub tabular: bool,
+    // OpenType opsz in points, independent of display scale. Zero keeps the font default.
+    pub optical_pt: f64 = 0.0
 }
 
 // Straight white RGBA. Place the top left at (pen + left, baseline - top).
@@ -19,10 +21,6 @@ pub struct Run {
     pub glyphs: u64
 }
 
-@c struct Variation {
-    tag: u32,
-    value: f32
-}
 @c struct Feature {
     tag: u32,
     value: u32,
@@ -66,7 +64,7 @@ extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_set_scale(font: CPtr, x: i32, y: i32);
-extern "C" lib "harfbuzz" fn hb_font_set_variations(font: CPtr, axes: Variation, count: u32);
+extern "C" lib "harfbuzz" fn hb_font_set_variation(font: CPtr, tag: u32, value: f32);
 extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
 extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
@@ -124,6 +122,9 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
     if !(style.px >= 1.0 && style.px <= 256.0 && style.weight >= 1.0 && style.weight <= 1000.0) {
         return None;
     }
+    if !(style.optical_pt >= 0.0 && style.optical_pt <= 256.0) {
+        return None;
+    }
     unsafe {
         blob := hb_blob_create_or_fail(
             font.cptr(),
@@ -150,8 +151,10 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
         }
         scale := (style.px * 64.0 + 0.5).i32();
         hb_font_set_scale(f, scale, scale);
-        wght := Variation { tag: 0x77676874, value: style.weight.f32() };
-        hb_font_set_variations(f, wght, 1);
+        hb_font_set_variation(f, 0x77676874, style.weight.f32()); // wght
+        if style.optical_pt > 0.0 {
+            hb_font_set_variation(f, 0x6f70737a, style.optical_pt.f32()); // opsz
+        }
         Some(f)
     }
 }

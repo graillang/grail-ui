@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.6.0 supports an optional optical size in points independent of pixel scale.
+
 - Snap shared layout edges to physical pixels at fractional backing scales.
 
 - Keep the caret on a cluster boundary after inserting a joiner or deleting a separator between regional indicators.
