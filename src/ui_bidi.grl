@@ -1,0 +1,143 @@
+module ui_bidi;
+use strings;
+
+extern "C" lib "dl" fn dlopen(path: CStr, mode: i32) -> CPtr;
+extern "C" lib "dl" fn dlsym(lib: CPtr, symbol: CStr) -> CMutPtr;
+extern "C" lib "dl" fn dlclose(lib: CPtr) -> i32;
+
+// A logical UTF-8 span. Odd embedding levels shape right to left.
+@copy pub struct Run {
+    pub start: u64,
+    pub end: u64,
+    pub level: u8
+}
+
+pub struct Paragraph {
+    pub rtl: bool,
+    pub lines: Run[][]
+}
+
+// Linux little-endian. FriBidi's Char, CharType, BracketType, ParType
+// and StrIndex each occupy four bytes. Levels are signed bytes.
+fn push32(out: &mut u8[], x: u32) {
+    out.push(x.wrap_u8());
+    out.push((x >> 8).wrap_u8());
+    out.push((x >> 16).wrap_u8());
+    out.push((x >> 24).wrap_u8());
+}
+
+fn word(data: &[u8], i: u64) -> u32 {
+    at := i * 4;
+    data[at].u32() | (data[at + 1].u32() << 8) | (data[at + 2].u32() << 16) | (
+        data[at + 3].u32() << 24
+    )
+}
+
+// Resolve the nonempty paragraph once, then reorder each line with its
+// paragraph context. Breaks are interior byte offsets, not scalar counts.
+pub fn resolve(text: &[u8], breaks: &[u64]) -> Paragraph? {
+    if text.len() == 0 || text.len() > 4096 || !text.is_utf8() {
+        return None;
+    }
+    mut offsets := u64[];
+    mut ends := u64[];
+    mut chars := u8[];
+    mut order := u8[];
+    for (at, c) in text.char_indices() {
+        if ends.len() < breaks.len() && at >= breaks[ends.len()] {
+            if at == 0 || at != breaks[ends.len()] {
+                return None;
+            }
+            ends.push(offsets.len());
+        }
+        push32(&mut chars, c.u32());
+        push32(&mut order, offsets.len().u32());
+        offsets.push(at);
+    }
+    if ends.len() != breaks.len() {
+        return None;
+    }
+    n := offsets.len();
+    ends.push(n);
+    offsets.push(text.len());
+    unsafe {
+        lib := dlopen("libfribidi.so.0\0".cstr(), 2);
+        if lib.is_null() {
+            return None;
+        }
+        defer dlclose(lib);
+        t := dlsym(lib, "fribidi_get_bidi_types\0".cstr());
+        b := dlsym(lib, "fribidi_get_bracket_types\0".cstr());
+        p := dlsym(lib, "fribidi_get_par_embedding_levels_ex\0".cstr());
+        r := dlsym(lib, "fribidi_reorder_line\0".cstr());
+        if t.is_null() || b.is_null() || p.is_null() || r.is_null() {
+            return None;
+        }
+        classify := t.as_cfn<cfn(CPtr, i32, CMutPtr) -> ()>();
+        brackets := b.as_cfn<cfn(CPtr, i32, CPtr, CMutPtr) -> ()>();
+        paragraph := p.as_cfn<cfn(CPtr, CPtr, i32, CMutPtr, CMutPtr) -> i8>();
+        reorder := r.as_cfn<cfn(u32, CPtr, i32, i32, u32, CMutPtr, CMutPtr, CMutPtr) -> i8>();
+        // Fresh owned buffers of n elements. No addresses escape these calls.
+        mut types := u8[0; n * 4];
+        mut pairs := u8[0; n * 4];
+        mut levels := u8[0; n];
+        mut base := u8[64, 0, 0, 0]; // FRIBIDI_PAR_ON: first strong, default LTR.
+        classify(chars.cptr(), n.i32(), types.cptr_mut());
+        // FRIBIDI_MASK_BS: callers must split at paragraph separators.
+        for i in n {
+            if (word(&types, i) & 0x00200000) != 0 {
+                return None;
+            }
+        }
+        brackets(chars.cptr(), n.i32(), types.cptr(), pairs.cptr_mut());
+        if paragraph(types.cptr(), pairs.cptr(), n.i32(), base.cptr_mut(), levels.cptr_mut()) == 0 {
+            return None;
+        }
+        dir := word(&base, 0);
+        mut lines := Run[][];
+        mut first: u64 = 0;
+        for last in ends {
+            // L1/L2 on disjoint lines. No NSM relocation: shaping needs the
+            // original combining sequences, not a visual character string.
+            if reorder(
+                0,
+                types.cptr(),
+                (last - first).i32(),
+                first.i32(),
+                dir,
+                levels.cptr_mut(),
+                CMutPtr::null(),
+                order.cptr_mut()
+            )
+                == 0 {
+                return None;
+            }
+            mut runs := Run[];
+            for i in first..last {
+                j := word(&order, i).u64();
+                if j < first || j >= last {
+                    return None;
+                }
+                level := levels[j];
+                if runs.len() > 0 {
+                    tail := runs.len() - 1;
+                    prev := &mut runs[tail];
+                    if prev.level == level {
+                        if (level & 1) == 0 && prev.end == offsets[j] {
+                            prev.end = offsets[j + 1];
+                            continue;
+                        }
+                        if (level & 1) != 0 && prev.start == offsets[j + 1] {
+                            prev.start = offsets[j];
+                            continue;
+                        }
+                    }
+                }
+                runs.push(Run { start: offsets[j], end: offsets[j + 1], level });
+            }
+            lines.push(runs);
+            first = last;
+        }
+        Some(Paragraph { rtl: (dir & 1) != 0, lines })
+    }
+}

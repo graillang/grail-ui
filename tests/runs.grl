@@ -1,4 +1,5 @@
 use ui_edit;
+use ui_bidi;
 use host;
 use ui_type;
 
@@ -25,6 +26,27 @@ fn main() {
     } else { host::read_file("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf") };
     assert(font.len() > 0);
     regular := ui_type::Style { px: 13.0, weight: 400.0, tabular: false };
+    if host::env("TEST_FRIBIDI") == "1" {
+        // The second line still belongs to the RTL paragraph. Numbers stay
+        // LTR, but every range indexes the original logical bytes.
+        p := ui_bidi::resolve("אב 12 A", &u64[5]).expect("FriBidi");
+        assert(p.rtl && p.lines.len() == 2 && p.lines[1].len() == 3);
+        left := p.lines[1][0];
+        right := p.lines[1][2];
+        assert(left.start == 8 && left.end == 9 && left.level == 2);
+        assert(right.start == 5 && right.end == 7 && right.level == 2);
+        assert(ui_bidi::resolve("אבג", &u64[1]).is_none());
+        text := "Status: שלום 42";
+        wrapped := ui_bidi::resolve(text.bytes(), &u64[8]).expect("wrapped");
+        line := ui_type::visual_line(&font, b"", text.bytes(), regular, &wrapped.lines[1]).expect(
+            "display"
+        );
+        assert(!line.clusters[0].rtl && line.clusters[0].start == 17);
+        assert(line.clusters[3].rtl && line.clusters[3].start == 14);
+        last := line.clusters[line.clusters.len() - 1];
+        assert(last.start == 8 && last.x + last.advance == line.image.advance);
+        assert(ink(&line.image) > 0);
+    }
     factory := ui_type::raster(&font, "Factory", regular).expect("Factory");
     user := ui_type::raster(&font, "User", regular).expect("User");
     assert(factory.glyphs == 7 && user.glyphs == 4);

@@ -1,5 +1,6 @@
 module ui_type;
 use strings;
+use ui_bidi;
 
 // Physical pixels per em, OpenType wght and tabular figures (tnum).
 @copy pub struct Style {
@@ -74,6 +75,11 @@ extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
     offset: u32,
     size: i32
 );
+extern "C" lib "harfbuzz" fn hb_buffer_set_direction(buf: CPtr, direction: i32);
+extern "C" lib "harfbuzz" fn hb_buffer_set_script(buf: CPtr, script: u32);
+extern "C" lib "harfbuzz" fn hb_buffer_reverse(buf: CPtr);
+extern "C" lib "harfbuzz" fn hb_unicode_funcs_get_default() -> CPtr;
+extern "C" lib "harfbuzz" fn hb_unicode_script(unicode: CPtr, c: u32) -> u32;
 extern "C" lib "harfbuzz" fn hb_buffer_guess_segment_properties(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_allocation_successful(buf: CPtr) -> i32;
 extern "C" lib "harfbuzz" fn hb_shape_full(
@@ -160,7 +166,14 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
     }
 }
 
-unsafe fn shape(f: CPtr, text: &[u8], tabular: bool, limit: u64) -> Shaped? {
+unsafe fn shape(
+    f: CPtr,
+    text: &[u8],
+    tabular: bool,
+    limit: u64,
+    direction: i32 = 0.i32(),
+    script: u32 = 0.u32()
+) -> Shaped? {
     if text.len() == 0 || text.len() > limit || !text.is_utf8() {
         return None;
     }
@@ -169,6 +182,10 @@ unsafe fn shape(f: CPtr, text: &[u8], tabular: bool, limit: u64) -> Shaped? {
         defer hb_buffer_destroy(buf);
         n := text.len().i32();
         hb_buffer_add_utf8(buf, text.cptr(), n, 0, n);
+        if direction != 0 {
+            hb_buffer_set_direction(buf, direction);
+            hb_buffer_set_script(buf, script);
+        }
         hb_buffer_guess_segment_properties(buf);
         tnum := Feature { tag: 0x746e756d, value: 1, start: 0, end: 0xffffffff };
         if hb_shape_full(f, buf, tnum, if tabular { 1 } else { 0 }, CPtr::null()) == 0 {
@@ -177,6 +194,11 @@ unsafe fn shape(f: CPtr, text: &[u8], tabular: bool, limit: u64) -> Shaped? {
         count := hb_buffer_get_length(buf).u64();
         if count == 0 || count > limit || hb_buffer_allocation_successful(buf) == 0 {
             return None;
+        }
+        // Temporarily normalize explicit RTL to logical order for fallback
+        // and metrics. The visual line restores the entire glyph sequence.
+        if direction == 5 {
+            hb_buffer_reverse(buf);
         }
         // Both arrays have buffer length elements until the next mutation.
         positions := hb_buffer_get_glyph_positions(buf, CPtr::null());
@@ -202,9 +224,11 @@ unsafe fn resolve(
     other: &mut CPtr,
     text: &[u8],
     style: Style,
-    limit: u64
+    limit: u64,
+    direction: i32 = 0.i32(),
+    script: u32 = 0.u32()
 ) -> Shaped? {
-    base := unsafe { shape(f, text, style.tabular, limit) }?;
+    base := unsafe { shape(f, text, style.tabular, limit, direction, script) }?;
     if fallback.len() == 0 {
         return Some(base);
     }
@@ -224,7 +248,7 @@ unsafe fn resolve(
         };
         other.* = font;
     }
-    let Some(alt) = unsafe { shape(other.*, text, style.tabular, limit) } else {
+    let Some(alt) = unsafe { shape(other.*, text, style.tabular, limit, direction, script) } else {
         return Some(base);
     };
     if !ascending(&base) || !ascending(&alt) {
@@ -400,7 +424,13 @@ fn raster_inner(font: &[u8], fallback: &[u8], text: &[u8], style: Style, boxes: 
     }
 }
 
-unsafe fn draw_run(font: CPtr, other: CPtr, run: Shaped, boxes: bool) -> Run? {
+unsafe fn draw_run(
+    font: CPtr,
+    other: CPtr,
+    run: Shaped,
+    boxes: bool,
+    keep_blank: bool = false
+) -> Run? {
     infos := &run.infos;
     positions := &run.positions;
     unsafe {
@@ -448,6 +478,19 @@ unsafe fn draw_run(font: CPtr, other: CPtr, run: Shaped, boxes: bool) -> Run? {
         stride := e.stride.u64();
         h := e.h.u64();
         w := e.w.u64();
+        if keep_blank && w == 0 && h == 0 {
+            return Some(
+                Run {
+                    rgba: [],
+                    w: 0,
+                    h: 0,
+                    left: 0,
+                    top: 0,
+                    advance: pen.f64() / 64.0,
+                    glyphs: infos.len(),
+                }
+            );
+        }
         if w == 0 || h == 0 || stride < w || stride > 8192 || h > 1024 || stride * h > 2097152 {
             return None;
         }
@@ -659,4 +702,156 @@ pub fn layout_with_fallback(
         hb_font_destroy(other);
         lines
     }
+}
+
+// A visual caret interval; start and end still address logical UTF-8.
+@copy pub struct VisualCluster {
+    pub start: u64,
+    pub end: u64,
+    pub x: f64,
+    pub advance: f64,
+    pub rtl: bool
+}
+
+pub struct VisualLine {
+    pub clusters: VisualCluster[],
+    pub advance: f64,
+    pub image: Run
+}
+
+@copy struct Item {
+    start: u64,
+    end: u64,
+    script: u32
+}
+
+// Follow the preceding strong script for Common/Inherited, or the first
+// strong script for leading punctuation. All-neutral runs keep Common.
+fn scripts(text: &[u8], start: u64, end: u64) -> Item[] {
+    mut parts := Item[];
+    mut at := start;
+    mut script: u32 = 0x5a797979; // Zyyy
+    unicode := unsafe { hb_unicode_funcs_get_default() };
+    for (i, c) in text[start..end].char_indices() {
+        s := unsafe { hb_unicode_script(unicode, c.u32()) };
+        if s == 0x5a797979 || s == 0x5a696e68 || s == 0x5a7a7a7a {
+            continue;
+        }
+        if s != script && script != 0x5a797979 {
+            parts.push(Item { start: at, end: start + i, script });
+            at = start + i;
+        }
+        script = s;
+    }
+    parts.push(Item { start: at, end, script });
+    parts
+}
+
+fn valid_line(text: &[u8], runs: &[ui_bidi::Run]) -> bool {
+    if text.len() > 4096 || runs.len() == 0 || runs.len() > 1024 || !text.is_utf8() {
+        return false;
+    }
+    mut used := u8[0; text.len()];
+    mut start := text.len();
+    mut end: u64 = 0;
+    mut total: u64 = 0;
+    for r in runs {
+        if r.start >= r.end || r.end > text.len() || r.level > 126 {
+            return false;
+        }
+        total += r.end - r.start;
+        if total > 1024 || !text[r.start..r.end].is_utf8() {
+            return false;
+        }
+        for i in r.start..r.end {
+            if used[i] != 0 || text[i] == 10 || text[i] == 13 {
+                return false;
+            }
+            used[i] = 1;
+        }
+        start = start.min(r.start);
+        end = end.max(r.end);
+    }
+    total == end - start && edit_stop(text, start) == start && edit_stop(text, end) == end
+}
+
+// One line of ui_bidi::resolve, with no second shaping pass for painting.
+pub fn visual_line(
+    font: &[u8],
+    fallback: &[u8],
+    text: &[u8],
+    style: Style,
+    runs: &[ui_bidi::Run]
+) -> VisualLine? {
+    if !valid_line(text, runs) {
+        return None;
+    }
+    unsafe {
+        f := open_font(font, style)?;
+        defer hb_font_destroy(f);
+        mut other := CPtr::null();
+        mut glyphs := Shaped { infos: [], positions: [] };
+        mut clusters := VisualCluster[];
+        ok := compose(f, fallback, &mut other, text, style, runs, &mut glyphs, &mut clusters);
+        defer hb_font_destroy(other);
+        if !ok {
+            return None;
+        }
+        image := draw_run(f, other, glyphs, true, true)?;
+        Some(VisualLine { clusters, advance: image.advance, image })
+    }
+}
+
+unsafe fn compose(
+    f: CPtr,
+    fallback: &[u8],
+    other: &mut CPtr,
+    text: &[u8],
+    style: Style,
+    runs: &[ui_bidi::Run],
+    glyphs: &mut Shaped,
+    clusters: &mut VisualCluster[]
+) -> bool {
+    mut x := 0.0;
+    for span in runs {
+        rtl := (span.level & 1) != 0;
+        parts := scripts(text, span.start, span.end);
+        for i in parts.len() {
+            item := parts[if rtl { parts.len() - 1 - i } else { i }];
+            dir: i32 = if rtl { 5 } else { 4 };
+            shaped := unsafe {
+                resolve(
+                    f,
+                    fallback,
+                    other,
+                    text[item.start..item.end],
+                    style,
+                    1024,
+                    dir,
+                    item.script
+                )
+            }
+                ?? return false;
+            n := shaped.infos.len();
+            if n + glyphs.infos.len() > 1024 {
+                return false;
+            }
+            // Append in paint order, including each glyph's face and offsets.
+            for j in n {
+                k := if rtl { n - 1 - j } else { j };
+                face := if shaped.alternate.len() == 0 { 0.u8() } else { shaped.alternate[k] };
+                add_range(glyphs, &shaped, k, k + 1, face);
+            }
+            logical := metrics(&shaped, item.start, item.end) ?? return false;
+            count := logical.clusters.len();
+            for j in count {
+                c := logical.clusters[if rtl { count - 1 - j } else { j }];
+                clusters.push(
+                    VisualCluster { start: c.start, end: c.end, x: x, advance: c.advance, rtl }
+                );
+                x += c.advance;
+            }
+        }
+    }
+    x <= 8192.0
 }
