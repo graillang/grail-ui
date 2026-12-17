@@ -10,6 +10,11 @@ style := ui_type::Style { px: 13.0 * scale, weight: 500.0, tabular: true };
 run := ui_type::raster(font_bytes, label_bytes, style);
 ```
 
+For counters and timers, `tabular: true` requests OpenType `tnum` during
+layout and rasterization, including fallback. Use `false` to
+keep the font's default figures. No widths are synthesized for fonts without
+`tnum`. Include `tabular` in cache keys when switching styles.
+
 `Style.optical_pt` sets the `opsz` axis in points (0–256; omitted or zero
 keeps the font default). HarfBuzz clamps to the font's axis range and ignores
 unsupported axes. At 96 logical pixels/inch, a 20 px heading uses
