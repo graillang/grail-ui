@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.3.0 adds one-paragraph UTF-8 editing with selection, cluster navigation and separate IME preview.
 - Preserve readable text around missing glyphs with `raster_with_boxes`.
 - `grail-ui-text` 0.2.0 adds UTF-8 line ranges and shaped cluster metrics for wrapping and caret placement.
 - Keep keyboard focus in view and map clicks to the same complete rows in large uniform lists.

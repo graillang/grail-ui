@@ -49,11 +49,33 @@ Very wide requests are capped to leave room for overhang and a two-em mask;
 actual ink bounds are checked by raster. Invalid inputs, unsupported cluster
 order or an indivisible cluster exceeding slice limits return `[]`.
 
+## Editing a prompt
+
+`use ui_edit;` and create `mut e := ui_edit::empty();`. `e.text()` is a
+borrowed view of committed text. `e.anchor()` and `e.caret()` are UTF-8
+byte offsets; `e.selected()` borrows the ordered selection for copying.
+
+- Pass a fresh `ui_type::layout` of `e.text()` after each committed change.
+  `e.step(&lines, forward, extend)` moves or extends by one cluster;
+  `e.click(&lines[i], x, extend)` uses physical x relative to the line.
+  `e.select_all()` selects everything. `e.delete(&lines, forward)` removes
+  the selection or one cluster (`false` for backspace). HarfBuzz clusters
+  are not Unicode grapheme segmentation: a ligature may be one edit unit.
+- `e.mark(bytes)` replaces only the IME preview. `e.marked()` borrows it;
+  `e.display()` returns an owned copy with the preview over the selection.
+  Navigation, selection and deletion are ignored during composition.
+  `e.cancel()` or `e.mark("")` drops the preview, preserving the selection.
+- `e.insert(bytes)` commits typing, paste or final IME text over the selection
+  and clears the preview. Empty inserts are rejected. Insert and mark return
+  `false` without mutation for invalid UTF-8, NUL, CR, LF or results exceeding
+  4096 bytes. Use one LTR paragraph; the host owns input and clipboard APIs.
+
 Run `grail check` and `grail test` here. Set `ADWAITA_SANS_TTF` to the path
 of the variable AdwaitaSans-Regular.ttf if not installed under
 `/usr/share/fonts/Adwaita/`. No font is distributed with the package.
 
 ## Changelog
 
+- 0.3.0: Add `ui_edit` for cluster-based prompt editing and IME preview.
 - 0.2.0: Measure and wrap bounded LTR fragments with UTF-8 caret ranges.
 - 0.1.0: Shape and rasterize a label into a single coverage bitmap with bearings and advance.

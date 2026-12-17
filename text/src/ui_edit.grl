@@ -1,0 +1,199 @@
+module ui_edit;
+use ui_type;
+use strings;
+
+// Selection offsets always refer to committed bytes, even during composition.
+pub struct Editor {
+    bytes: u8[],
+    preview: u8[],
+    fixed: u64,
+    head: u64
+}
+
+pub fn empty() -> Editor {
+    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0 }
+}
+
+impl Editor {
+    pub fn text(&self) -> &[u8] {
+        self.bytes[..]
+    }
+    pub fn marked(&self) -> &[u8] {
+        self.preview[..]
+    }
+    pub fn anchor(&self) -> u64 {
+        self.fixed
+    }
+    pub fn caret(&self) -> u64 {
+        self.head
+    }
+    pub fn selected(&self) -> &[u8] {
+        self.bytes[self.fixed.min(self.head)..self.fixed.max(self.head)]
+    }
+
+    fn accepts(&self, bytes: &[u8]) -> bool {
+        if bytes.len() > 4096 - self.bytes.len() + self.selected().len() || !bytes.is_utf8() {
+            return false;
+        }
+        for b in bytes {
+            if b == 0 || b == 10 || b == 13 {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn splice(&self, bytes: &[u8]) -> u8[] {
+        mut out := u8[]::with_capacity(self.bytes.len() - self.selected().len() + bytes.len());
+        for b in self.bytes[..self.fixed.min(self.head)] {
+            out.push(b);
+        }
+        for b in bytes {
+            out.push(b);
+        }
+        for b in self.bytes[self.fixed.max(self.head)..] {
+            out.push(b);
+        }
+        out
+    }
+
+    pub fn display(&self) -> u8[] {
+        if self.preview.len() == 0 {
+            return self.text().copy();
+        }
+        self.splice(self.marked())
+    }
+
+    pub fn mark(&mut self, bytes: &[u8]) -> bool {
+        if !self.accepts(bytes) {
+            return false;
+        }
+        self.preview = bytes.copy();
+        true
+    }
+
+    pub fn cancel(&mut self) {
+        self.preview = u8[];
+    }
+
+    fn replace(&mut self, bytes: &[u8]) {
+        self.bytes = self.splice(bytes);
+        self.head = self.fixed.min(self.head) + bytes.len();
+        self.fixed = self.head;
+        self.cancel();
+    }
+
+    // A failed insert (including an empty paste) never erases a selection.
+    pub fn insert(&mut self, bytes: &[u8]) -> bool {
+        if bytes.len() == 0 || !self.accepts(bytes) {
+            return false;
+        }
+        self.replace(bytes);
+        true
+    }
+
+    pub fn select_all(&mut self) {
+        if self.preview.len() == 0 {
+            self.fixed = 0;
+            self.head = self.bytes.len();
+        }
+    }
+
+    fn place(&mut self, at: u64, extend: bool) {
+        self.head = at;
+        if !extend {
+            self.fixed = at;
+        }
+    }
+
+    pub fn click(&mut self, line: &ui_type::Line, x: f64, extend: bool) {
+        if self.preview.len() > 0 || x != x || !valid(self.text(), line) {
+            return;
+        }
+        for i in line.clusters.len() {
+            c := line.clusters[i];
+            if x < c.x + c.advance * 0.5 {
+                self.place(c.start, extend);
+                return;
+            }
+        }
+        self.place(line.end, extend);
+    }
+
+    pub fn step(&mut self, lines: &[ui_type::Line], forward: bool, extend: bool) {
+        if self.preview.len() > 0 {
+            return;
+        }
+        if !extend && self.head != self.fixed {
+            at := if forward { self.head.max(self.fixed) } else { self.head.min(self.fixed) };
+            self.place(at, false);
+            return;
+        }
+        if let Some(c) = adjacent(self.text(), lines, self.head, forward) {
+            // A fresh edit can join adjacent glyphs into a new cluster.
+            if extend && self.head == self.fixed {
+                self.fixed = if forward { c.start } else { c.end };
+            }
+            self.place(if forward { c.end } else { c.start }, extend);
+        }
+    }
+
+    pub fn delete(&mut self, lines: &[ui_type::Line], forward: bool) {
+        if self.preview.len() > 0 {
+            return;
+        }
+        if self.head == self.fixed {
+            if let Some(c) = adjacent(self.text(), lines, self.head, forward) {
+                self.fixed = c.start;
+                self.head = c.end;
+            } else {
+                return;
+            }
+        }
+        self.replace("");
+    }
+}
+
+// The caller supplies the current committed layout. Refuse out-of-range
+// and non-UTF-8 boundaries even when a stale line is handed back to us.
+fn boundary(text: &[u8], at: u64) -> bool {
+    at == text.len() || (at < text.len() && (text[at] < 128 || text[at] >= 192))
+}
+
+fn valid(text: &[u8], line: &ui_type::Line) -> bool {
+    mut at := line.start;
+    if !boundary(text, at) {
+        return false;
+    }
+    for i in line.clusters.len() {
+        c := line.clusters[i];
+        if c.start != at || c.end <= at || !boundary(text, c.end) {
+            return false;
+        }
+        at = c.end;
+    }
+    at == line.end
+}
+
+fn adjacent(text: &[u8], lines: &[ui_type::Line], at: u64, forward: bool) -> ui_type::Cluster? {
+    if lines.len() == 0 || lines[lines.len() - 1].end != text.len() {
+        return None;
+    }
+    for i in lines.len() {
+        line := &lines[i];
+        if at < line.start || at > line.end {
+            continue;
+        }
+        if !valid(text, line) {
+            return None;
+        }
+        for j in line.clusters.len() {
+            c := line.clusters[j];
+            if (forward && c.start <= at && at < c.end)
+                || (!forward && c.start < at && at <= c.end) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}

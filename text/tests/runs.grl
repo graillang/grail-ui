@@ -1,3 +1,4 @@
+use ui_edit;
 use host;
 use ui_type;
 
@@ -91,4 +92,22 @@ fn main() {
     assert(tiny.len() == 3 && tiny[0].end == 3 && tiny[1].end == 7 && tiny[2].end == 8);
     assert(ui_type::layout(&font, &malformed, regular, 10.0).len() == 0);
     assert(ui_type::layout("bad", "abc", regular, 10.0).len() == 0);
+
+    // A reversed selection over a combining sequence must survive preedit.
+    mut e := ui_edit::empty();
+    assert(e.insert("Ae\u{301}B"));
+    stops := ui_type::layout(&font, e.text(), regular, 100.0);
+    e.click(&stops[0], stops[0].clusters[2].x, false);
+    e.step(&stops, false, true);
+    assert(e.anchor() == 4 && e.caret() == 1 && e.selected() == "e\u{301}");
+    assert(e.mark("x") && e.mark("ñ"));
+    assert(e.display() == "AñB" && !e.insert(&malformed));
+    e.cancel();
+    assert(e.text() == "Ae\u{301}B" && e.anchor() == 4 && e.caret() == 1);
+    e.step(&stops, true, false);
+    e.delete(&stops, false);
+    assert(e.text() == "AB" && e.caret() == 1);
+    e.select_all();
+    assert(e.mark("q") && e.insert("é"));
+    assert(e.text() == "é" && e.marked().len() == 0 && e.caret() == 2);
 }
