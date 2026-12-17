@@ -10,6 +10,12 @@ style := ui_type::Style { px: 13.0 * scale, weight: 500.0, tabular: true };
 run := ui_type::raster(font_bytes, label_bytes, style);
 ```
 
+`Style.optical_pt` sets the `opsz` axis in points (0–256; omitted or zero
+keeps the font default). HarfBuzz clamps to the font's axis range and ignores
+unsupported axes. At 96 logical pixels/inch, a 20 px heading uses
+`px: 20.0 * scale, optical_pt: 15.0` at every display scale. Use the same
+style for layout and rasterization and include `optical_pt` in cache keys.
+
 For labels sharing a style, `ui_type::raster_batch(&font, &names, style,
 |index, result| { ... })` opens the font once. `names` is a `string[]`.
 The callback receives a `Run?` for every entry in input order, including
@@ -88,6 +94,7 @@ of the variable AdwaitaSans-Regular.ttf if not installed under
 
 ## Changelog
 
+- 0.6.0: Opt into scale-independent optical sizing with `Style.optical_pt`.
 - 0.4.0: Add multiline editing, hard-break navigation and vertical movement.
 - 0.3.0: Add `ui_edit` for cluster-based prompt editing and IME preview.
 - 0.2.0: Measure and wrap bounded LTR fragments with UTF-8 caret ranges.

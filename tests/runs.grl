@@ -67,6 +67,21 @@ fn main() {
     assert(ones.advance == eights.advance);
     assert(ones.advance > ui_type::raster(&font, "1111", regular).expect("proportional").advance);
 
+    // Optical size changes the design, not the raster scale or the weight.
+    mut heading := ui_type::Style { px: 20.0, weight: 600.0, tabular: false };
+    normal := ui_type::raster(&font, "Factory", heading).expect("default opsz");
+    heading.optical_pt = 15.0;
+    optical := ui_type::raster(&font, "Factory", heading).expect("opsz");
+    assert(optical.advance < normal.advance);
+    measured := ui_type::layout(&font, "Factory", heading, 200.0);
+    assert(measured.len() == 1 && measured[0].advance == optical.advance);
+    heading.px = 40.0;
+    twice := ui_type::raster(&font, "Factory", heading).expect("scaled opsz");
+    assert((twice.advance - 2.0 * optical.advance).abs() < 0.125);
+    heading.weight = 400.0;
+    light := ui_type::raster(&font, "Factory", heading).expect("opsz and wght");
+    assert(ink(&light) < ink(&twice));
+
     malformed: [2]u8 = [0xc3, 0x28];
     assert(ui_type::raster(&font, &malformed, regular).is_none());
     assert(ui_type::raster("not a font", "User", regular).is_none());
