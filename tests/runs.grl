@@ -65,6 +65,11 @@ fn main() {
     ones := ui_type::raster(&font, "1111", tab).expect("tabular ones");
     eights := ui_type::raster(&font, "8888", tab).expect("tabular eights");
     assert(ones.advance == eights.advance);
+    digits := ui_type::layout(&font, "0123456789", tab, 200.0);
+    assert(digits.len() == 1 && digits[0].clusters.len() == 10);
+    for c in &digits[0].clusters {
+        assert(4.0 * c.advance == ones.advance);
+    }
     assert(ones.advance > ui_type::raster(&font, "1111", regular).expect("proportional").advance);
 
     // Optical size changes the design, not the raster scale or the weight.
