@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ui_motion::Spring` for interruptible, time-based scrolling with an immediate reduced-motion path.
+
 - `grail-ui-text` 0.7.0 supports a second outline face for missing LTR glyph clusters in layout and rasterization.
 
 - `grail-ui-text` 0.6.0 supports an optional optical size in points independent of pixel scale.

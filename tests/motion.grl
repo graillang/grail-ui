@@ -1,0 +1,29 @@
+use ui_motion;
+
+fn main() {
+    mut reference := ui_motion::rest();
+    reference.push(72.0);
+    half := reference.advance(1.0 / 12.0, false);
+    for hz in [60, 120, 144, 240] {
+        mut s := ui_motion::rest();
+        s.push(72.0);
+        mut total := 0.0;
+        for i in hz {
+            delta := s.advance(1.0 / hz.f64(), false);
+            assert(delta >= 0.0);
+            total += delta;
+            if i + 1 == hz / 12 {
+                assert((half - total).abs() < 0.00001);
+            }
+        }
+        assert(!s.active() && (total - 72.0).abs() < 0.00001);
+    }
+    reference.push(-12.0);
+    first := reference.advance(0.01, false);
+    assert(first < 0.0);
+    reference.push(-1.25);
+    assert((reference.advance(0.0, true) + first + 13.25).abs() < 0.00001);
+    assert(!reference.active());
+    reference.push(0.25);
+    assert(reference.advance(30.0, false) == 0.25 && !reference.active());
+}

@@ -1,0 +1,53 @@
+module ui_motion;
+use math;
+
+// Critical damping, expressed as distance left rather than absolute scroll
+// position. Hosts can advance a local viewport without rounding large offsets.
+@copy pub struct Spring {
+    remaining: f64 = 0.0,
+    speed: f64 = 0.0
+}
+
+@no_alloc pub fn rest() -> Spring {
+    Spring { .. }
+}
+
+impl Spring {
+    @no_alloc pub fn active(&self) -> bool {
+        self.remaining != 0.0
+    }
+
+    // A reversal discards the unfinished motion immediately. Same-direction
+    // inputs preserve velocity. Distances are finite logical pixels.
+    @no_alloc pub fn push(&mut self, delta: f64) {
+        if delta == 0.0 {
+            return;
+        }
+        if (delta < 0.0) != (self.remaining < 0.0) {
+            self.* = rest();
+        }
+        self.remaining += delta;
+    }
+
+    // Return displacement since the last frame. Evaluate the exact solution
+    // of x'' + 2w x' + w² x = 0 with w = 46/s, not a per-frame fraction.
+    @no_alloc pub fn advance(&mut self, seconds: f64, reduced: bool) -> f64 {
+        distance := self.remaining;
+        if reduced || seconds >= 1.0 {
+            self.* = rest();
+            return distance;
+        }
+        if seconds <= 0.0 || distance == 0.0 {
+            return 0.0;
+        }
+        rate := 46.0;
+        v := self.speed + rate * distance;
+        decay := (-rate * seconds).exp();
+        self.remaining = (distance + v * seconds) * decay;
+        self.speed = (self.speed - rate * v * seconds) * decay;
+        if self.remaining.abs() < 0.05 {
+            self.* = rest();
+        }
+        distance - self.remaining
+    }
+}

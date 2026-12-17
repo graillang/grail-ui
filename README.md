@@ -26,6 +26,13 @@ row on screen and returns a half-open visible range. Pass that same view to
 `ui_rows::row` and `ui_rows::hit` so the incomplete bottom row is neither
 drawn nor clickable. No storage or traversal of offscreen rows is needed.
 
+`ui_motion::rest()` starts an idle spring. Add signed logical pixels with
+`spring.push(delta)`, then apply `spring.advance(elapsed_seconds, reduced)`
+as a relative displacement. Request frames only while `spring.active()`.
+Pass `true` to take the remaining distance immediately. Reversing direction
+cancels the old target; replace with `rest()` for an interrupt without motion.
+Precise trackpad input can bypass the spring to avoid smoothing OS momentum twice.
+
 Use the compiler in `.grail-toolchain`. Run `grail check` and `grail test`.
 The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
