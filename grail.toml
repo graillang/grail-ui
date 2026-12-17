@@ -1,0 +1,9 @@
+[package]
+name = "grail-ui"
+version = "0.1.0"
+entry = "tests/segments.grl"
+unsafe = "forbid"
+
+[exports]
+ui_geometry = ["Rect", "contains"]
+ui_segments = ["Strip", "cell", "hit"]

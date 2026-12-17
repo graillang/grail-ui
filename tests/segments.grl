@@ -1,0 +1,28 @@
+use ui_geometry;
+use ui_segments;
+
+fn main() {
+    for width in 81 {
+        for count in 9 {
+            strip := ui_segments::Strip {
+                bounds: ui_geometry::Rect { x: -8, y: 7, w: width.i64(), h: 3 }, count: count
+            };
+            assert(ui_segments::cell(strip, count).is_none());
+            assert(ui_segments::hit(strip, -8, 10).is_none());
+            if count == 0 || count > width {
+                assert(ui_segments::cell(strip, 0).is_none());
+                assert(ui_segments::hit(strip, -8, 7).is_none());
+                continue;
+            }
+            mut edge: i64 = -8;
+            for i in count {
+                r := ui_segments::cell(strip, i).expect("visible segment");
+                assert(r.x == edge && r.w > 0);
+                assert(ui_segments::hit(strip, r.x, 7).expect("left edge") == i);
+                edge = edge + r.w;
+                assert(ui_segments::hit(strip, edge - 1, 9).expect("right edge") == i);
+            }
+            assert(edge == width.i64() - 8 && ui_segments::hit(strip, edge, 7).is_none());
+        }
+    }
+}

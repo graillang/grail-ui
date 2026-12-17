@@ -1,0 +1,13 @@
+{
+  "lock": 2,
+  "root": "grail-ui",
+  "packages": [
+    {
+      "name": "grail-ui",
+      "version": "0.1.0",
+      "source": "root",
+      "manifest": "0bba25176d24ca503c817736b20e1d4141b848d10a4f8452f298ad320211ceb6",
+      "dependencies": []
+    }
+  ]
+}

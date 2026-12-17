@@ -1,0 +1,39 @@
+module ui_segments;
+use ui_geometry;
+
+@copy pub struct Strip {
+    pub bounds: ui_geometry::Rect,
+    pub count: u64
+}
+
+// Give spare pixels to the first cells. Below one pixel per option the
+// whole control is unavailable, not a set of invisible click targets.
+@no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
+    r := strip.bounds;
+    if index >= strip.count || r.h <= 0 || r.w <= 0 || strip.count > r.w.u64() {
+        return None;
+    }
+    base := r.w / strip.count.i64();
+    extra := r.w % strip.count.i64();
+    i := index.i64();
+    Some(ui_geometry::Rect {
+        x: r.x + i * base + i.min(extra), y: r.y,
+        w: if i < extra { base + 1 } else { base }, h: r.h
+    })
+}
+
+@no_alloc pub fn hit(strip: Strip, x: i64, y: i64) -> u64? {
+    if !ui_geometry::contains(strip.bounds, x, y) {
+        return None;
+    }
+    for i in strip.count {
+        if let Some(r) = cell(strip, i) {
+            if ui_geometry::contains(r, x, y) {
+                return Some(i);
+            }
+        } else {
+            return None;
+        }
+    }
+    None
+}

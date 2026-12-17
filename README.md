@@ -8,6 +8,22 @@ Build each capability in a real product. Keep musical state, sessions and
 commands in the applications. Share the mechanics of drawing and interacting,
 not a single look or a mandatory application shell.
 
+## Available now
+
+`ui_geometry::Rect` and `ui_segments::Strip` describe a single row of choices.
+Draw each `ui_segments::cell(strip, index)` with the host painter. On pointer
+press, pass the same strip and local coordinates to `ui_segments::hit`. Both
+return `None` for unavailable targets. Selection, labels and callbacks stay in
+the host. Mothership's preset source switch is the first consumer.
+
+Use the compiler in `.grail-toolchain`. Run `grail check` and `grail test`.
+The package entry is the headless contract test, not an application. From a
+consumer with GitHub SSH access, pin a revision and commit both manifest and lock:
+
+```sh
+grail add --git git@github.com:sashaduke/grail-ui.git --rev <full-commit-id> grail-ui
+```
+
 ## Engineering direction
 
 - **Typography.** Measure and draw the same shaped glyph runs. Support fallback,
