@@ -1,0 +1,33 @@
+# Grail UI
+
+Shared native UI for Grail applications. Mothership is the first consumer; a
+Borg desktop client should be able to use the same library without pulling a
+window system into `borg`, `borgd`, or a headless test.
+
+Build each capability in a real product. Keep musical state, sessions and
+commands in the applications. Share the mechanics of drawing and interacting,
+not a single look or a mandatory application shell.
+
+## Engineering direction
+
+- **Typography.** Measure and draw the same shaped glyph runs. Support fallback,
+  optical size, fractional positions, selection and IME. Compare native text with
+  HarfBuzz/FreeType on actual hardware before standardizing a backend. Test
+  light on dark as well as dark on light: coverage, blending and perceived
+  weight interact. Do not stretch a bitmap atlas across monitor scales.
+- **Graphics.** Start with Mothership's SDL3 renderer. Keep platform handles
+  out of control layout. Snap shared edges once at the target scale, clip to
+  the parent, and check hairlines and color blending at fractional DPI.
+- **Controls and layout.** One geometry for painting, hit testing and focus.
+  Accept application colors, typography and state. Keep layout and painting
+  allocation-free in Mothership's steady-state frame path.
+- **Input and accessibility.** Commands belong to the host. Controls should
+  expose meaning and state, not just pixels. Preserve platform shortcuts,
+  keyboard navigation, focus visibility and assistive technology semantics.
+- **Motion and performance.** Time-based, interruptible transitions with a
+  reduced-motion path. No redraw loop for an idle view. Measure input latency,
+  frame pacing and memory under real workloads, not just average FPS.
+
+These are design criteria, not claims of implemented backends. Add a dependency
+only with a working consumer. Exercise controls inside the app, keep geometry
+and interaction tests headless, and record changes to the public contract.
