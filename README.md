@@ -34,7 +34,7 @@ at the exact `text/` subtree, including its manifest and license. Pin that
 revision as a second dependency if your build provides the native libraries:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --tag text-v0.1.0 grail-ui-text
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 4aff081ad48f5282ae635cae4fd5f3db8234c8a6 grail-ui-text
 ```
 
 ## Engineering direction
