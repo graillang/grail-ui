@@ -61,6 +61,7 @@ extern "C" lib "harfbuzz" fn hb_blob_create_or_fail(
 extern "C" lib "harfbuzz" fn hb_blob_destroy(blob: CPtr);
 extern "C" lib "harfbuzz" fn hb_face_create_or_fail(blob: CPtr, index: u32) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_face_get_glyph_count(face: CPtr) -> u32;
+extern "C" lib "harfbuzz" fn hb_face_builder_create() -> CPtr;
 extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
@@ -155,7 +156,7 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
     }
 }
 
-unsafe fn shape(f: CPtr, text: &[u8], style: Style, limit: u64) -> Shaped? {
+unsafe fn shape(f: CPtr, text: &[u8], tabular: bool, limit: u64) -> Shaped? {
     if text.len() == 0 || text.len() > limit || !text.is_utf8() {
         return None;
     }
@@ -166,7 +167,7 @@ unsafe fn shape(f: CPtr, text: &[u8], style: Style, limit: u64) -> Shaped? {
         hb_buffer_add_utf8(buf, text.cptr(), n, 0, n);
         hb_buffer_guess_segment_properties(buf);
         tnum := Feature { tag: 0x746e756d, value: 1, start: 0, end: 0xffffffff };
-        if hb_shape_full(f, buf, tnum, if style.tabular { 1 } else { 0 }, CPtr::null()) == 0 {
+        if hb_shape_full(f, buf, tnum, if tabular { 1 } else { 0 }, CPtr::null()) == 0 {
             return None;
         }
         count := hb_buffer_get_length(buf).u64();
@@ -186,6 +187,54 @@ unsafe fn shape(f: CPtr, text: &[u8], style: Style, limit: u64) -> Shaped? {
             }
         )
     }
+}
+
+// A splice may join both sides into one cluster. Shape the paragraph (flag
+// pairing needs left context) with a fresh tableless face: no font ligatures.
+// HarfBuzz’s shared empty face does not run the shaper.
+pub fn edit_stop(text: &[u8], at: u64) -> u64 {
+    if at == 0 || at >= text.len() {
+        return at;
+    }
+    if text[at - 1] == 13 && text[at] == 10 {
+        return at + 1;
+    }
+    if text[at - 1] < 128 && text[at] < 128 {
+        return at;
+    }
+    mut start := at;
+    while start > 0 && text[start - 1] != 10 && text[start - 1] != 13 {
+        start -= 1;
+    }
+    mut end := at;
+    while end < text.len() && text[end] != 10 && text[end] != 13 {
+        end += 1;
+    }
+    if start == at || end == at {
+        return at;
+    }
+    run := unsafe {
+        face := hb_face_builder_create();
+        if face.is_null() {
+            return at;
+        }
+        defer hb_face_destroy(face);
+        f := hb_font_create(face);
+        if f.is_null() {
+            return at;
+        }
+        defer hb_font_destroy(f);
+        shape(f, text[start..end], false, 4096)
+    }
+    ?? return at;
+    mut stop := end;
+    for info in &run.infos {
+        pos := start + info.cluster.u64();
+        if pos >= at {
+            stop = stop.min(pos);
+        }
+    }
+    stop
 }
 
 // One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
@@ -219,7 +268,7 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
         };
         defer hb_font_destroy(f);
         for i in labels.len() {
-            if let Some(run) = shape(f, labels[i].bytes(), style, 1024) {
+            if let Some(run) = shape(f, labels[i].bytes(), style.tabular, 1024) {
                 receive(i, draw_run(f, run.infos, run.positions, false));
             } else {
                 receive(i, None);
@@ -232,7 +281,7 @@ fn raster_inner(font: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
     unsafe {
         f := open_font(font, style)?;
         defer hb_font_destroy(f);
-        run := shape(f, text, style, 1024)?;
+        run := shape(f, text, style.tabular, 1024)?;
         draw_run(f, run.infos, run.positions, boxes)
     }
 }
@@ -416,7 +465,7 @@ unsafe fn wrap(
         lines.push(Line { start: start, end: end, advance: 0.0, clusters: Cluster[] });
         return true;
     }
-    run := unsafe { shape(f, text[start..end], style, 4096) } ?? return false;
+    run := unsafe { shape(f, text[start..end], style.tabular, 4096) } ?? return false;
     whole := metrics(&run, start, end) ?? return false;
     if whole.advance <= width && end - start <= 1024 && run.infos.len() <= 1024 {
         lines.push(whole);
@@ -433,7 +482,7 @@ unsafe fn wrap(
             if right - left > 1024 {
                 return false;
             }
-            part := unsafe { shape(f, text[left..right], style, 4096) } ?? return false;
+            part := unsafe { shape(f, text[left..right], style.tabular, 4096) } ?? return false;
             line := metrics(&part, left, right) ?? return false;
             if part.infos.len() <= 1024 && (line.advance <= width || stop == first + 1) {
                 lines.push(line);

@@ -65,8 +65,11 @@ byte offsets; `e.selected()` borrows the ordered selection for copying.
   `e.step(&lines, forward, extend)` moves or extends by one cluster;
   `e.click(&lines[i], x, extend)` uses physical x relative to the line.
   `e.select_all()` selects everything. `e.delete(&lines, forward)` removes
-  the selection or one cluster (`false` for backspace). HarfBuzz clusters
-  are not Unicode grapheme segmentation: a ligature may be one edit unit.
+  the selection or one cluster (`false` for backspace). When a splice joins
+  two sides into a cluster (e.g. by adding an emoji joiner), the caret snaps
+  to its end. This uses HarfBuzz without font-specific ligatures; navigation
+  uses the actual layout and may treat a ligature as one edit unit. Neither
+  promises full Unicode grapheme segmentation.
 - `e.mark(bytes)` replaces only the IME preview. `e.marked()` borrows it;
   `e.display()` returns an owned copy with the preview over the selection.
   Navigation, selection and deletion are ignored during composition.
