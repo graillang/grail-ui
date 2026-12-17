@@ -93,6 +93,40 @@ fn main() {
             == 2
     );
 
+    // Layout, caret and painting must switch faces together, even when
+    // neither font covers every character and a line has to wrap.
+    alt_path := host::env("NOTO_SANS_CJK_TTC");
+    if alt_path.len() > 0 {
+        alt := host::read_file(&alt_path);
+        assert(ui_type::raster(&font, "東京", regular).is_none());
+        jp := ui_type::raster(&alt, "東京", regular).expect("fallback face");
+        pair := ui_type::raster_with_fallback(&font, &alt, "東京", regular).expect("fallback");
+        assert(jp.rgba == pair.rgba && jp.advance == pair.advance);
+        sample := "Cafe\u{301}東京A\u{10ffff}";
+        mixed := ui_type::layout_with_fallback(&font, &alt, sample, regular, 300.0);
+        assert(mixed.len() == 1 && mixed[0].clusters.len() == 8);
+        assert(mixed[0].clusters[4].x == marks.advance);
+        assert(mixed[0].clusters[6].x == marks.advance + jp.advance);
+        pieces := ui_type::layout_with_fallback(&font, &alt, sample, regular, 35.0);
+        assert(pieces.len() >= 3);
+        for line in &pieces {
+            r := ui_type::raster_with_fallback(
+                &font,
+                &alt,
+                sample[line.start..line.end],
+                regular
+            ).expect("mixed line");
+            assert(r.advance == line.advance);
+        }
+    }
+    no_alt := ui_type::raster_with_fallback(&font, "bad face", "A\u{10ffff}", regular).expect(
+        "box"
+    );
+    assert(
+        no_alt.rgba
+            == ui_type::raster_with_boxes(&font, "A\u{10ffff}", regular).expect("missing").rgba
+    );
+
     // The text slice handed to raster must match the line and caret metrics.
     text := "AV Café\r\n\n e\u{301}\n";
     lines := ui_type::layout(&font, text, regular, 30.0);
