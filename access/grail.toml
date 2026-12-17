@@ -1,0 +1,9 @@
+[package]
+name = "grail-ui-access"
+version = "0.1.0"
+entry = "tests/adapter.grl"
+license = "MIT"
+repository = "https://github.com/sashaduke/grail-ui"
+
+[exports]
+ui_access = ["Bridge", "Role", "open"]

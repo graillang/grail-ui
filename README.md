@@ -10,6 +10,10 @@ not a single look or a mandatory application shell.
 
 ## Available now
 
+[Optional Linux accessibility](access/) publishes a read-only window tree
+through AccessKit and AT-SPI. No access library is linked into the core.
+
+
 `ui_geometry::pixel(edge, scale)` snaps a logical coordinate to a physical
 pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
 so adjacent rectangles meet. For a single-pixel divider, use the snapped

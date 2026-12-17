@@ -1,0 +1,13 @@
+{
+  "lock": 2,
+  "root": "grail-ui-access",
+  "packages": [
+    {
+      "name": "grail-ui-access",
+      "version": "0.1.0",
+      "source": "root",
+      "manifest": "2e9a92ba5102481b80d1ed428bcc833b462e589dd89f3bc506105a55d960a495",
+      "dependencies": []
+    }
+  ]
+}

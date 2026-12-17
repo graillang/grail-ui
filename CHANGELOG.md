@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `grail-ui-access` 0.1.0, an optional read-only AT-SPI adapter for Linux x86-64 via AccessKit C 0.24.0.
+
 - Add `ui_motion::Spring` for interruptible, time-based scrolling with an immediate reduced-motion path.
 
 - `grail-ui-text` 0.7.0 supports a second outline face for missing LTR glyph clusters in layout and rasterization.

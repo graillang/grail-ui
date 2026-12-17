@@ -1,0 +1,333 @@
+module ui_access;
+
+// Linux x86_64. AccessKit C 0.24.0; load only an explicitly trusted build.
+extern "C" lib "c" fn dlopen(path: CStr, flags: i32) -> u64;
+extern "C" lib "c" fn dlsym(lib: u64, name: CStr) -> CMutPtr;
+extern "C" lib "glib-2.0" fn g_free(p: u64);
+extern "C" lib "glib-2.0" fn g_malloc0(size: u64) -> u64;
+extern "C" lib "glib-2.0" fn g_atomic_int_set(p: u64, v: i32);
+extern "C" lib "glib-2.0" fn g_atomic_int_get(p: u64) -> i32;
+extern "C" lib "glib-2.0" fn g_atomic_int_compare_and_exchange(p: u64, old: i32, new: i32) -> i32;
+
+extern "C" lib "glib-2.0" fn g_atomic_pointer_exchange(p: u64, value: u64) -> u64;
+@c struct Bounds {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64
+}
+
+// On the accessibility thread: never read or mutate application data here.
+extern "C" fn activate(flag: u64) -> u64 {
+    unsafe {
+        g_atomic_int_set(flag, 2);
+    }
+    0
+}
+extern "C" fn deactivate(flag: u64) {
+    unsafe {
+        g_atomic_int_set(flag, 0);
+    }
+}
+extern "C" fn discard(request: u64, release: CMutPtr) {
+    unsafe {
+        free := release.as_cfn<cfn(u64) -> ()>();
+        free(request);
+    }
+}
+
+// update_if_active consumes the tree synchronously, or leaves it to us.
+extern "C" fn deliver(slot: u64) -> u64 {
+    unsafe {
+        g_atomic_pointer_exchange(slot, 0)
+    }
+}
+
+pub enum Role {
+    Label,
+    Image,
+    Button,
+    Option,
+    Heading,
+    Editor,
+    Status
+}
+fn role_id(role: Role) -> u8 {
+    match role {
+        .Label => 3,
+        .Image => 4,
+        .Button => 18,
+        .Option => 10,
+        .Heading => 80,
+        .Editor => 31,
+        .Status => 116
+    }
+}
+
+pub struct Bridge {
+    adapter: u64,
+    flag: u64,
+    slot: u64,
+    root: u64 = 0,
+    update: u64 = 0,
+    last: u64 = 1,
+    unix_adapter_free: CMutPtr,
+    unix_adapter_update_if_active: CMutPtr,
+    unix_adapter_update_window_focus_state: CMutPtr,
+    node_new: CMutPtr,
+    node_push_child: CMutPtr,
+    node_set_label_with_length: CMutPtr,
+    node_set_value_with_length: CMutPtr,
+    node_set_bounds: CMutPtr,
+    tree_update_with_focus: CMutPtr,
+    tree_update_free: CMutPtr,
+    tree_info_new: CMutPtr,
+    tree_update_set_tree_info: CMutPtr,
+    tree_update_set_focus: CMutPtr,
+    tree_update_push_node: CMutPtr,
+}
+
+pub fn open(path: &str) -> Bridge? {
+    if !path.bytes().starts_with(b"/") {
+        return None;
+    }
+    for b in path.bytes() {
+        if b == 0 {
+            return None;
+        }
+    }
+    full := f"{path}\0";
+    unsafe {
+        lib := dlopen(full.cstr(), 2);
+        if lib == 0 {
+            return None;
+        }
+        unix_adapter_new := dlsym(lib, "accesskit_unix_adapter_new\0".cstr());
+        if unix_adapter_new.is_null() {
+            return None;
+        }
+        unix_adapter_free := dlsym(lib, "accesskit_unix_adapter_free\0".cstr());
+        if unix_adapter_free.is_null() {
+            return None;
+        }
+        unix_adapter_update_if_active := dlsym(
+            lib,
+            "accesskit_unix_adapter_update_if_active\0".cstr()
+        );
+        if unix_adapter_update_if_active.is_null() {
+            return None;
+        }
+        unix_adapter_update_window_focus_state := dlsym(
+            lib,
+            "accesskit_unix_adapter_update_window_focus_state\0".cstr()
+        );
+        if unix_adapter_update_window_focus_state.is_null() {
+            return None;
+        }
+        node_new := dlsym(lib, "accesskit_node_new\0".cstr());
+        if node_new.is_null() {
+            return None;
+        }
+        node_push_child := dlsym(lib, "accesskit_node_push_child\0".cstr());
+        if node_push_child.is_null() {
+            return None;
+        }
+        node_set_label_with_length := dlsym(lib, "accesskit_node_set_label_with_length\0".cstr());
+        if node_set_label_with_length.is_null() {
+            return None;
+        }
+        node_set_value_with_length := dlsym(lib, "accesskit_node_set_value_with_length\0".cstr());
+        if node_set_value_with_length.is_null() {
+            return None;
+        }
+        node_set_bounds := dlsym(lib, "accesskit_node_set_bounds\0".cstr());
+        if node_set_bounds.is_null() {
+            return None;
+        }
+        tree_update_with_focus := dlsym(lib, "accesskit_tree_update_with_focus\0".cstr());
+        if tree_update_with_focus.is_null() {
+            return None;
+        }
+        tree_update_free := dlsym(lib, "accesskit_tree_update_free\0".cstr());
+        if tree_update_free.is_null() {
+            return None;
+        }
+        tree_info_new := dlsym(lib, "accesskit_tree_info_new\0".cstr());
+        if tree_info_new.is_null() {
+            return None;
+        }
+        tree_update_set_tree_info := dlsym(lib, "accesskit_tree_update_set_tree_info\0".cstr());
+        if tree_update_set_tree_info.is_null() {
+            return None;
+        }
+        tree_update_set_focus := dlsym(lib, "accesskit_tree_update_set_focus\0".cstr());
+        if tree_update_set_focus.is_null() {
+            return None;
+        }
+        tree_update_push_node := dlsym(lib, "accesskit_tree_update_push_node\0".cstr());
+        if tree_update_push_node.is_null() {
+            return None;
+        }
+        action_request_free := dlsym(lib, "accesskit_action_request_free\0".cstr());
+        if action_request_free.is_null() {
+            return None;
+        }
+        // Removal is asynchronous. Keep code and the four-byte activation
+        // flag resident for the process lifetime, not a borrowed UI pointer.
+        flag := g_malloc0(4);
+        create := unix_adapter_new.as_cfn<cfn(cfn(u64) -> u64, u64, cfn(u64, CMutPtr) -> (), CMutPtr, cfn(u64) -> (), u64) -> u64>();
+        adapter := create(activate, flag, discard, action_request_free, deactivate, flag);
+        Some(
+            Bridge {
+                adapter,
+                flag,
+                slot: g_malloc0(8),
+                unix_adapter_free,
+                unix_adapter_update_if_active,
+                unix_adapter_update_window_focus_state,
+                node_new,
+                node_push_child,
+                node_set_label_with_length,
+                node_set_value_with_length,
+                node_set_bounds,
+                tree_update_with_focus,
+                tree_update_free,
+                tree_info_new,
+                tree_update_set_tree_info,
+                tree_update_set_focus,
+                tree_update_push_node,
+                ..
+            }
+        )
+    }
+}
+
+impl Bridge {
+    pub fn requested(&self) -> bool {
+        unsafe {
+            self.adapter != 0 && g_atomic_int_compare_and_exchange(self.flag, 2, 1) != 0
+        }
+    }
+    pub fn begin(&mut self, title: &str, focused: bool) -> bool {
+        if self.adapter == 0 || self.root != 0 {
+            return false;
+        }
+        unsafe {
+            if g_atomic_int_get(self.flag) == 0 {
+                return false;
+            }
+            self
+                .unix_adapter_update_window_focus_state
+                .as_cfn<cfn(u64, u8) -> ()>()(self.adapter, (if focused { 1 } else { 0 }).u8());
+            self.root = self.node_new.as_cfn<cfn(u8) -> u64>()(133);
+            self.last = 1;
+            self.update = self.tree_update_with_focus.as_cfn<cfn(u64) -> u64>()(1);
+            info := self.tree_info_new.as_cfn<cfn(u64) -> u64>()(1);
+            self.tree_update_set_tree_info.as_cfn<cfn(u64, u64) -> ()>()(self.update, info);
+            if title.len() > 0 {
+                self
+                    .node_set_label_with_length
+                    .as_cfn<cfn(u64, CPtr, u64) -> ()>()(
+                        self.root,
+                        title.bytes().cptr(),
+                        title.len()
+                    );
+            }
+        }
+        true
+    }
+
+    pub fn item(
+        &mut self,
+        role: Role,
+        label: &str,
+        value: &str,
+        focused: bool,
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64
+    ) {
+        if self.root == 0 || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.last += 1;
+        unsafe {
+            role_num := role_id(role);
+            node := self.node_new.as_cfn<cfn(u8) -> u64>()(role_num);
+            // AccessKit derives the accessible name of static text from its value.
+            if role_num == 3 {
+                if label.len() > 0 {
+                    self
+                        .node_set_value_with_length
+                        .as_cfn<cfn(u64, CPtr, u64) -> ()>()(
+                            node,
+                            label.bytes().cptr(),
+                            label.len()
+                        );
+                }
+            } else {
+                if label.len() > 0 {
+                    self
+                        .node_set_label_with_length
+                        .as_cfn<cfn(u64, CPtr, u64) -> ()>()(
+                            node,
+                            label.bytes().cptr(),
+                            label.len()
+                        );
+                }
+                if value.len() > 0 {
+                    self
+                        .node_set_value_with_length
+                        .as_cfn<cfn(u64, CPtr, u64) -> ()>()(
+                            node,
+                            value.bytes().cptr(),
+                            value.len()
+                        );
+                }
+            }
+            rect := Bounds { x0: x, y0: y, x1: x + w, y1: y + h };
+            self.node_set_bounds.as_cfn<cfn(u64, byval Bounds) -> ()>()(node, rect);
+            self.node_push_child.as_cfn<cfn(u64, u64) -> ()>()(self.root, self.last);
+            self
+                .tree_update_push_node
+                .as_cfn<cfn(u64, u64, u64) -> ()>()(self.update, self.last, node);
+            if focused {
+                self.tree_update_set_focus.as_cfn<cfn(u64, u64) -> ()>()(self.update, self.last);
+            }
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if self.root == 0 {
+            return;
+        }
+        unsafe {
+            self
+                .tree_update_push_node
+                .as_cfn<cfn(u64, u64, u64) -> ()>()(self.update, 1, self.root);
+            g_atomic_pointer_exchange(self.slot, self.update);
+            self.update = 0;
+            self.root = 0;
+            self
+                .unix_adapter_update_if_active
+                .as_cfn<cfn(u64, cfn(u64) -> u64, u64) -> ()>()(self.adapter, deliver, self.slot);
+            remaining := g_atomic_pointer_exchange(self.slot, 0);
+            if remaining != 0 {
+                self.tree_update_free.as_cfn<cfn(u64) -> ()>()(remaining);
+            }
+        }
+    }
+
+    pub fn close(&mut self) {
+        if self.adapter == 0 {
+            return;
+        }
+        self.finish();
+        unsafe {
+            self.unix_adapter_free.as_cfn<cfn(u64) -> ()>()(self.adapter);
+            g_free(self.slot);
+        }
+        self.adapter = 0;
+    }
+}
