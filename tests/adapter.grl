@@ -1,0 +1,25 @@
+use ui_access;
+use host;
+fn main() {
+    assert(!ui_access::open("relative.so").is_some());
+    path := host::env("GRAIL_ACCESSKIT");
+    if path.len() == 0 {
+        return;
+    }
+    mut b := ui_access::open(&path.text()) ?? panic("missing AccessKit");
+    mut activated := false;
+    for i in 80 {
+        if b.requested() {
+            activated = true;
+            assert(b.begin("Accessible window", true));
+            b.item(.Button, "OK", "", true, 0.0, 0.0, 90.0, 30.0);
+            b.finish();
+        }
+        host::sleep_ms(25);
+    }
+    b.close();
+    assert(!b.begin("Closed", true));
+    if host::env("GRAIL_EXPECT_ACCESS") == "1" {
+        assert(activated);
+    }
+}
