@@ -3,6 +3,8 @@ name = "grail-ui"
 version = "0.1.0"
 entry = "tests/segments.grl"
 unsafe = "forbid"
+license = "MIT"
+repository = "https://github.com/sashaduke/grail-ui"
 
 [exports]
 ui_geometry = ["Rect", "contains"]

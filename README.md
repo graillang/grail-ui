@@ -1,6 +1,6 @@
 # Grail UI
 
-Shared native UI for Grail applications. Mothership is the first consumer; a
+Shared native UI for Grail applications, released under the [MIT License](LICENSE). Mothership is the first consumer; a
 Borg desktop client should be able to use the same library without pulling a
 window system into `borg`, `borgd`, or a headless test.
 
@@ -18,10 +18,11 @@ the host. Mothership's preset source switch is the first consumer.
 
 Use the compiler in `.grail-toolchain`. Run `grail check` and `grail test`.
 The package entry is the headless contract test, not an application. From a
-consumer with GitHub SSH access, pin a revision and commit both manifest and lock:
+consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-grail add --git git@github.com:sashaduke/grail-ui.git --rev <full-commit-id> grail-ui
+REV=$(git ls-remote https://github.com/sashaduke/grail-ui.git HEAD | cut -f1)
+grail add --git https://github.com/sashaduke/grail-ui.git --rev "$REV" grail-ui
 ```
 
 ## Engineering direction
