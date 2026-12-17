@@ -68,7 +68,10 @@ byte offsets; `e.selected()` borrows the ordered selection for copying.
 - `e.insert(bytes)` commits typing, paste or final IME text over the selection
   and clears the preview. Empty inserts are rejected. Insert and mark return
   `false` without mutation for invalid UTF-8, NUL, CR, LF or results exceeding
-  4096 bytes. Use one LTR paragraph; the host owns input and clipboard APIs.
+  4096 bytes. `ui_edit::multiline()` also permits CR, LF and CRLF; the last
+  is a single edit stop. `e.vertical(&lines, down, extend)` moves to the
+  nearest horizontal position on the next or previous visual line. Supply
+  the layout of the complete committed text. The host owns input and clipboard APIs.
 
 Run `grail check` and `grail test` here. Set `ADWAITA_SANS_TTF` to the path
 of the variable AdwaitaSans-Regular.ttf if not installed under
@@ -76,6 +79,7 @@ of the variable AdwaitaSans-Regular.ttf if not installed under
 
 ## Changelog
 
+- 0.4.0: Add multiline editing, hard-break navigation and vertical movement.
 - 0.3.0: Add `ui_edit` for cluster-based prompt editing and IME preview.
 - 0.2.0: Measure and wrap bounded LTR fragments with UTF-8 caret ranges.
 - 0.1.0: Shape and rasterize a label into a single coverage bitmap with bearings and advance.

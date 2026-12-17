@@ -7,11 +7,18 @@ pub struct Editor {
     bytes: u8[],
     preview: u8[],
     fixed: u64,
-    head: u64
+    head: u64,
+    multiline: bool
 }
 
 pub fn empty() -> Editor {
-    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0 }
+    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0, multiline: false }
+}
+
+pub fn multiline() -> Editor {
+    mut e := empty();
+    e.multiline = true;
+    e
 }
 
 impl Editor {
@@ -36,7 +43,7 @@ impl Editor {
             return false;
         }
         for b in bytes {
-            if b == 0 || b == 10 || b == 13 {
+            if b == 0 || (!self.multiline && (b == 10 || b == 13)) {
                 return false;
             }
         }
@@ -120,6 +127,29 @@ impl Editor {
         self.place(line.end, extend);
     }
 
+    // Preserve the physical column when moving to a neighboring visual line.
+    pub fn vertical(&mut self, lines: &[ui_type::Line], down: bool, extend: bool) {
+        if self.preview.len() != 0 || lines.len() == 0 {
+            return;
+        }
+        mut i: u64 = 0;
+        while i + 1 < lines.len() && lines[i + 1].start <= self.head {
+            i += 1;
+        }
+        if (down && i + 1 == lines.len()) || (!down && i == 0) {
+            return;
+        }
+        mut x := lines[i].advance;
+        for c in &lines[i].clusters {
+            if c.start >= self.head {
+                x = c.x;
+                break;
+            }
+        }
+        target := if down { i + 1 } else { i - 1 };
+        self.click(&lines[target], x, extend);
+    }
+
     pub fn step(&mut self, lines: &[ui_type::Line], forward: bool, extend: bool) {
         if self.preview.len() > 0 {
             return;
@@ -181,6 +211,21 @@ fn adjacent(text: &[u8], lines: &[ui_type::Line], at: u64, forward: bool) -> ui_
     }
     for i in lines.len() {
         line := &lines[i];
+        // Hard breaks are omitted from shaped ranges. Treat CRLF as one stop.
+        if i > 0 && lines[i - 1].end < line.start {
+            left := lines[i - 1].end;
+            right := line.start;
+            if (forward && at == left) || (!forward && at == right) {
+                if right > text.len() {
+                    return None;
+                }
+                gap := text[left..right];
+                if gap == "\n" || gap == "\r" || gap == "\r\n" {
+                    return Some(ui_type::Cluster { start: left, end: right, x: 0.0, advance: 0.0 });
+                }
+                return None;
+            }
+        }
         if at < line.start || at > line.end {
             continue;
         }

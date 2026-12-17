@@ -1,10 +1,10 @@
 [package]
 name = "grail-ui-text"
-version = "0.3.0"
+version = "0.4.0"
 entry = "tests/runs.grl"
 license = "MIT"
 repository = "https://github.com/sashaduke/grail-ui"
 
 [exports]
-ui_edit = ["Editor", "empty"]
+ui_edit = ["Editor", "empty", "multiline"]
 ui_type = ["Style", "Run", "raster", "raster_with_boxes", "Cluster", "Line", "layout"]
