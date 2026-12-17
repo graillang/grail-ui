@@ -56,6 +56,7 @@ fn main() {
     assert(ui_type::raster(&font, "", regular).is_none());
     assert(ui_type::raster(&font, " ", regular).is_none());
     assert(ui_type::raster(&font, "A\u{10ffff}", regular).is_none());
+    assert(ui_type::raster_with_boxes(&font, "A\u{10ffff}", regular).expect("missing glyph").glyphs == 2);
 
     // The text slice handed to raster must match the line and caret metrics.
     text := "AV Café\r\n\n e\u{301}\n";

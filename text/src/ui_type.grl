@@ -190,15 +190,25 @@ unsafe fn shape(f: CPtr, text: &[u8], style: Style, limit: u64) -> Shaped? {
 
 // One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
 pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
+    raster_inner(font, text, style, false)
+}
+
+// For conversation text, preserve the advances of unsupported characters
+// and show the font’s missing-glyph box rather than dropping the whole row.
+pub fn raster_with_boxes(font: &[u8], text: &[u8], style: Style) -> Run? {
+    raster_inner(font, text, style, true)
+}
+
+fn raster_inner(font: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
     unsafe {
         f := open_font(font, style)?;
         defer hb_font_destroy(f);
         run := shape(f, text, style, 1024)?;
-        draw_run(f, run.infos, run.positions)
+        draw_run(f, run.infos, run.positions, boxes)
     }
 }
 
-unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[]) -> Run? {
+unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[], boxes: bool) -> Run? {
     unsafe {
         draw := hb_raster_draw_create_or_fail();
         if draw.is_null() {
@@ -214,7 +224,7 @@ unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[]) -> Run? {
             x := pen + positions[i].x.i64();
             y := positions[i].y.i64();
             pen = pen + positions[i].dx.i64();
-            if glyph == 0 || positions[i].dy != 0 || pen < 0 || pen > limit {
+            if (!boxes && glyph == 0) || positions[i].dy != 0 || pen < 0 || pen > limit {
                 return None;
             }
             if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {

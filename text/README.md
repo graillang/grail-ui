@@ -40,7 +40,9 @@ including after a trailing break, are retained. Soft wrapping prefers breaks
 after ASCII spaces or tabs, preserving them; otherwise it breaks at shaped
 clusters. Even at zero width one cluster advances. Tabs use font metrics,
 not tab stops. Missing glyphs retain the font's `.notdef` advance. Raster
-still returns `None` for missing glyphs or no ink.
+still returns `None` for missing glyphs or no ink. For text that should
+remain readable when only some characters are supported, use
+`raster_with_boxes` to keep the font’s `.notdef` glyph instead.
 
 Lines are reshaped as standalone slices and limited to 1024 bytes and glyphs.
 Very wide requests are capped to leave room for overhang and a two-em mask;

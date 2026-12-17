@@ -6,4 +6,4 @@ license = "MIT"
 repository = "https://github.com/sashaduke/grail-ui"
 
 [exports]
-ui_type = ["Style", "Run", "raster", "Cluster", "Line", "layout"]
+ui_type = ["Style", "Run", "raster", "raster_with_boxes", "Cluster", "Line", "layout"]
