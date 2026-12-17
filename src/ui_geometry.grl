@@ -28,3 +28,25 @@ module ui_geometry;
         h: pixel(r.y.f64() + r.h.f64(), scale) - y,
     }
 }
+
+// Half-widths in logical units of a straight stroke or a narrow ring. The
+// plateau at peak alpha extends through inner; fade to zero at outer.
+@copy pub struct Stroke {
+    pub inner: f64,
+    pub outer: f64,
+    pub peak: f64
+}
+
+// Box-filter the stroke across one physical pixel. When it is narrower
+// than a pixel the plateau is translucent, not an inverted strip.
+@no_alloc pub fn stroke(width: f64, scale: f64) -> Stroke {
+    if width <= 0.0 || scale <= 0.0 {
+        return Stroke { inner: 0.0, outer: 0.0, peak: 0.0 };
+    }
+    pixel_width := 1.0 / scale;
+    Stroke {
+        inner: (width - pixel_width).abs() * 0.5,
+        outer: (width + pixel_width) * 0.5,
+        peak: (width * scale).min(1.0),
+    }
+}

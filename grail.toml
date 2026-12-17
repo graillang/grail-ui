@@ -9,5 +9,5 @@ repository = "https://github.com/sashaduke/grail-ui"
 [exports]
 ui_motion = ["Spring", "rest"]
 ui_rows = ["View", "reveal", "row", "hit"]
-ui_geometry = ["Rect", "contains", "pixel", "pixels"]
+ui_geometry = ["Rect", "contains", "pixel", "pixels", "Stroke", "stroke"]
 ui_segments = ["Strip", "cell", "hit"]

@@ -2,6 +2,16 @@ use ui_geometry;
 use ui_segments;
 
 fn main() {
+    for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
+        for width in [0.0, 0.4, 0.8, 1.0, 1.5, 2.4, 3.4] {
+            p := ui_geometry::stroke(width, scale);
+            assert(p.inner >= 0.0 && p.outer >= p.inner && p.peak >= 0.0 && p.peak <= 1.0);
+            assert(((p.inner + p.outer) * p.peak - width).abs() < 1e-9);
+            if width * scale >= 1.0 {
+                assert(((p.outer - p.inner) * scale - 1.0).abs() < 1e-9);
+            }
+        }
+    }
     for width in 81 {
         for count in 9 {
             strip := ui_segments::Strip {

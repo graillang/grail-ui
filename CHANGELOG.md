@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ui_geometry::stroke` for density-aware line and ring coverage down to subpixel widths.
+
 - Add `grail-ui-access` 0.1.0, an optional read-only AT-SPI adapter for Linux x86-64 via AccessKit C 0.24.0.
 
 - Add `ui_motion::Spring` for interruptible, time-based scrolling with an immediate reduced-motion path.

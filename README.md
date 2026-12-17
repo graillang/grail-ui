@@ -19,6 +19,14 @@ pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
 so adjacent rectangles meet. For a single-pixel divider, use the snapped
 origin with a **physical** height of one. Keep the logical hit target larger.
 
+`ui_geometry::stroke(width, scale)` gives a symmetric coverage profile
+for a line or ring. Both width and returned distances are logical units;
+scale includes any local zoom. At distances up to `inner` from the stroke
+center, multiply opacity by `peak`. Interpolate linearly to zero at `outer`.
+For a ring, apply these distances about the center radius (use a disc if
+there is no hole). This is a one-dimensional box filter across the stroke,
+not a join, cap or rasterizer.
+
 `ui_geometry::Rect` and `ui_segments::Strip` describe a single row of choices.
 Draw each `ui_segments::cell(strip, index)` with the host painter. On pointer
 press, pass the same strip and local coordinates to `ui_segments::hit`. Both
