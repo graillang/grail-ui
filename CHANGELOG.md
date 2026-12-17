@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Snap shared layout edges to physical pixels at fractional backing scales.
+
 - Keep the caret on a cluster boundary after inserting a joiner or deleting a separator between regional indicators.
 
 - `grail-ui-text` 0.5.0 adds `raster_batch` to reuse a shaped font across a group of labels.

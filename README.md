@@ -10,6 +10,11 @@ not a single look or a mandatory application shell.
 
 ## Available now
 
+`ui_geometry::pixel(edge, scale)` snaps a logical coordinate to a physical
+pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
+so adjacent rectangles meet. For a single-pixel divider, use the snapped
+origin with a **physical** height of one. Keep the logical hit target larger.
+
 `ui_geometry::Rect` and `ui_segments::Strip` describe a single row of choices.
 Draw each `ui_segments::cell(strip, index)` with the host painter. On pointer
 press, pass the same strip and local coordinates to `ui_segments::hit`. Both

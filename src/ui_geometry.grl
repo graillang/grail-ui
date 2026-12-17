@@ -11,3 +11,20 @@ module ui_geometry;
 @no_alloc pub fn contains(r: Rect, x: i64, y: i64) -> bool {
     x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
 }
+
+// Snap shared edges, not widths. Inputs are finite logical UI coordinates
+// in the host's display range and a positive backing scale.
+@no_alloc pub fn pixel(edge: f64, scale: f64) -> i64 {
+    (edge * scale).round().i64()
+}
+
+@no_alloc pub fn pixels(r: Rect, scale: f64) -> Rect {
+    x := pixel(r.x.f64(), scale);
+    y := pixel(r.y.f64(), scale);
+    Rect {
+        x,
+        y,
+        w: pixel(r.x.f64() + r.w.f64(), scale) - x,
+        h: pixel(r.y.f64() + r.h.f64(), scale) - y,
+    }
+}
