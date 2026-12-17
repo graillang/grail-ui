@@ -85,7 +85,7 @@ impl Editor {
 
     fn replace(&mut self, bytes: &[u8]) {
         self.bytes = self.splice(bytes);
-        self.head = self.fixed.min(self.head) + bytes.len();
+        self.head = ui_type::edit_stop(self.text(), self.fixed.min(self.head) + bytes.len());
         self.fixed = self.head;
         self.cancel();
     }

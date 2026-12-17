@@ -139,4 +139,28 @@ fn main() {
     assert(m.selected() == "\r\n");
     m.delete(&three, false);
     assert(m.text() == "12\n" && m.caret() == 1);
+
+    // Inserting a joiner must not leave a split emoji when extending and deleting.
+    mut joined := ui_edit::empty();
+    assert(joined.insert("👩🏿💻A"));
+    old := ui_type::layout(&font, joined.text(), regular, 100.0);
+    joined.click(&old[0], old[0].clusters[1].x, false);
+    assert(joined.insert("\u{200d}"));
+    fresh := ui_type::layout(&font, joined.text(), regular, 0.0);
+    assert(fresh.len() == 2 && joined.caret() == fresh[0].end);
+    joined.click(&fresh[0], 0.0, true);
+    assert(joined.selected() == "👩🏿\u{200d}💻");
+    joined.delete(&fresh, false);
+    assert(joined.text() == "A");
+
+    // Removing the separator pairs the first two indicators, not all three.
+    mut flags := ui_edit::empty();
+    assert(flags.insert("🇺x🇸🇨🇦"));
+    split := ui_type::layout(&font, flags.text(), regular, 200.0);
+    flags.click(&split[0], split[0].clusters[1].x, false);
+    flags.delete(&split, true);
+    assert(flags.text() == "🇺🇸🇨🇦" && flags.caret() == 8);
+    paired := ui_type::layout(&font, flags.text(), regular, 200.0);
+    flags.delete(&paired, false);
+    assert(flags.text() == "🇨🇦");
 }
