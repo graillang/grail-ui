@@ -1,0 +1,20 @@
+use ui_geometry;
+use ui_rows;
+
+fn main() {
+    r := ui_geometry::Rect { x: 8, y: 12, w: 40, h: 33 };
+    count: u64 = 1000000000;
+    v := ui_rows::reveal(r, 10, count, 0, count - 1);
+    assert(v.first == count - 3 && v.end == count);
+    for i in v.first..v.end {
+        rect := ui_rows::row(v, i).expect("visible");
+        assert(ui_rows::hit(v, 8, rect.y).expect("start") == i);
+        assert(ui_rows::hit(v, 47, rect.y + 9).expect("end") == i);
+    }
+    assert(ui_rows::hit(v, 8, 42).is_none() && ui_rows::hit(v, 48, 12).is_none());
+    assert(ui_rows::row(v, v.first - 1).is_none());
+    smaller := ui_rows::reveal(r, 16, count, v.first, count - 1);
+    assert(smaller.first == count - 2 && smaller.end == count);
+    assert(ui_rows::reveal(r, 16, 1, v.first, count - 1).end == 1);
+    assert(ui_rows::hit(ui_rows::reveal(r, 0, count, 0, 0), 8, 12).is_none());
+}

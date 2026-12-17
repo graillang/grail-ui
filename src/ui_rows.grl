@@ -1,0 +1,37 @@
+module ui_rows;
+use ui_geometry;
+
+// A window of complete uniform rows. Keep the index in integer space: even
+// far into a history, only local positions become display coordinates.
+@copy pub struct View {
+    bounds: ui_geometry::Rect,
+    height: i64,
+    pub first: u64,
+    pub end: u64
+}
+
+@no_alloc pub fn reveal(bounds: ui_geometry::Rect, height: i64, count: u64, first: u64, focus: u64) -> View {
+    if bounds.w <= 0 || height <= 0 || bounds.h < height || count == 0 {
+        return View { bounds, height, first: 0, end: 0 };
+    }
+    rows := (bounds.h / height).u64().min(count);
+    cursor := focus.min(count - 1);
+    mut start := first.min(count - rows).min(cursor);
+    if cursor - start >= rows { start = cursor - (rows - 1); }
+    View { bounds, height, first: start, end: start + rows }
+}
+
+@no_alloc pub fn row(v: View, index: u64) -> ui_geometry::Rect? {
+    if index < v.first || index >= v.end { return None; }
+    Some(ui_geometry::Rect {
+        x: v.bounds.x, y: v.bounds.y + (index - v.first).i64() * v.height,
+        w: v.bounds.w, h: v.height
+    })
+}
+
+@no_alloc pub fn hit(v: View, x: i64, y: i64) -> u64? {
+    if v.first == v.end || !ui_geometry::contains(v.bounds, x, y) { return None; }
+    slot := ((y - v.bounds.y) / v.height).u64();
+    if slot >= v.end - v.first { return None; }
+    Some(v.first + slot)
+}

@@ -16,6 +16,11 @@ press, pass the same strip and local coordinates to `ui_segments::hit`. Both
 return `None` for unavailable targets. Selection, labels and callbacks stay in
 the host. Mothership's preset source switch is the first consumer.
 
+`ui_rows::reveal(bounds, height, count, first, focus)` keeps the selected
+row on screen and returns a half-open visible range. Pass that same view to
+`ui_rows::row` and `ui_rows::hit` so the incomplete bottom row is neither
+drawn nor clickable. No storage or traversal of offscreen rows is needed.
+
 Use the compiler in `.grail-toolchain`. Run `grail check` and `grail test`.
 The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
