@@ -25,7 +25,7 @@ avoid retaining the entire batch. Each run has the same bounds as `raster`.
 Call on label, font, style or physical scale changes, not each frame. Both
 inputs are borrowed byte views. Use a trusted outline font (face zero) and
 one horizontal UTF-8 segment per raster call. HarfBuzz guesses segment
-properties; no bidi layout or font fallback. `wght` and `tnum` require font support.
+properties; no bidi layout. `wght` and `tnum` require font support.
 
 `Some(run)` owns `w × h` pixels, top row first, pitch `4 * w`, byte order
 R G B A (white with straight grayscale coverage in alpha). Place at
@@ -55,6 +55,15 @@ not tab stops. Missing glyphs retain the font's `.notdef` advance. Raster
 still returns `None` for missing glyphs or no ink. For text that should
 remain readable when only some characters are supported, use
 `raster_with_boxes` to keep the font’s `.notdef` glyph instead.
+
+For a second outline font, call `layout_with_fallback(primary, alternate,
+text, style, width)` and `raster_with_fallback(primary, alternate, text,
+style)` with the same two borrowed byte slices. For LTR text only, missing
+clusters switch to the alternate face where both fonts agree on the outer
+cluster boundaries and the alternate covers the whole span. Otherwise keep
+the primary missing-glyph box. The alternate opens only on a miss; an empty
+or unreadable face disables substitution. This is not script itemization,
+locale selection or color emoji support. Both fonts use face zero.
 
 Lines are reshaped as standalone slices and limited to 1024 bytes and glyphs.
 Very wide requests are capped to leave room for overhang and a two-em mask;
@@ -90,10 +99,13 @@ byte offsets; `e.selected()` borrows the ordered selection for copying.
 
 Run `grail check` and `grail test` here. Set `ADWAITA_SANS_TTF` to the path
 of the variable AdwaitaSans-Regular.ttf if not installed under
-`/usr/share/fonts/Adwaita/`. No font is distributed with the package.
+`/usr/share/fonts/Adwaita/`. Set `NOTO_SANS_CJK_TTC` to `NotoSansCJK-Regular.ttc` to
+also test Japanese fallback, wrapping and caret positions. No font is
+distributed with the package.
 
 ## Changelog
 
+- 0.7.0: Use the same optional fallback face in LTR layout and rasterization.
 - 0.6.0: Opt into scale-independent optical sizing with `Style.optical_pt`.
 - 0.4.0: Add multiline editing, hard-break navigation and vertical movement.
 - 0.3.0: Add `ui_edit` for cluster-based prompt editing and IME preview.

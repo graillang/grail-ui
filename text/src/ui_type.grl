@@ -110,7 +110,8 @@ extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_extents(image: CPtr, ext
 
 struct Shaped {
     infos: Info[],
-    positions: Position[]
+    positions: Position[],
+    alternate: u8[] = []
 }
 
 // READONLY: the caller must keep the borrowed bytes alive until font_destroy.
@@ -192,6 +193,110 @@ unsafe fn shape(f: CPtr, text: &[u8], tabular: bool, limit: u64) -> Shaped? {
     }
 }
 
+// A second outline face is only consulted for missing glyphs. Shape the
+// same bytes and switch at shared cluster boundaries, never in the middle
+// of a mark sequence or ligature. Preserve primary metrics everywhere else.
+unsafe fn resolve(
+    f: CPtr,
+    fallback: &[u8],
+    other: &mut CPtr,
+    text: &[u8],
+    style: Style,
+    limit: u64
+) -> Shaped? {
+    base := unsafe { shape(f, text, style.tabular, limit) }?;
+    if fallback.len() == 0 {
+        return Some(base);
+    }
+    mut missing := false;
+    for info in &base.infos {
+        if info.glyph == 0 {
+            missing = true;
+            break;
+        }
+    }
+    if !missing {
+        return Some(base);
+    }
+    if other.*.is_null() {
+        let Some(font) = unsafe { open_font(fallback, style) } else {
+            return Some(base);
+        };
+        other.* = font;
+    }
+    let Some(alt) = unsafe { shape(other.*, text, style.tabular, limit) } else {
+        return Some(base);
+    };
+    if !ascending(&base) || !ascending(&alt) {
+        return Some(base);
+    }
+    mut out := Shaped { infos: [], positions: [], alternate: [] };
+    mut i: u64 = 0;
+    mut j: u64 = 0;
+    while i < base.infos.len() && j < alt.infos.len() {
+        a := i;
+        b := j;
+        mut need := false;
+        mut complete := true;
+        loop {
+            left := if i == base.infos.len() { text.len() } else { base.infos[i].cluster.u64() };
+            right := if j == alt.infos.len() { text.len() } else { alt.infos[j].cluster.u64() };
+            if left == right && left > base.infos[a].cluster.u64() {
+                break;
+            }
+            if left <= right {
+                need = need || base.infos[i].glyph == 0;
+                i += 1;
+            }
+            if right <= left {
+                complete = complete && alt.infos[j].glyph != 0;
+                j += 1;
+            }
+        }
+        if need && complete {
+            add_range(&mut out, &alt, b, j, 1);
+        } else {
+            add_range(&mut out, &base, a, i, 0);
+        }
+    }
+    if out.infos.len() > limit {
+        return None;
+    }
+    Some(out)
+}
+
+fn add_range(out: &mut Shaped, source: &Shaped, start: u64, end: u64, face: u8) {
+    for k in start..end {
+        g := &source.infos[k];
+        p := &source.positions[k];
+        out
+            .infos
+            .push(
+                Info {
+                    glyph: g.glyph,
+                    cluster: g.cluster,
+                    mask: g.mask,
+                    var1: g.var1,
+                    var2: g.var2,
+                }
+            );
+        out.positions.push(Position { dx: p.dx, dy: p.dy, x: p.x, y: p.y, var: p.var });
+        out.alternate.push(face);
+    }
+}
+
+fn ascending(run: &Shaped) -> bool {
+    if run.infos[0].cluster != 0 {
+        return false;
+    }
+    for i in 1..run.infos.len() {
+        if run.infos[i].cluster < run.infos[i - 1].cluster {
+            return false;
+        }
+    }
+    true
+}
+
 // A splice may join both sides into one cluster. Shape the paragraph (flag
 // pairing needs left context) with a fresh tableless face: no font ligatures.
 // HarfBuzz’s shared empty face does not run the shaper.
@@ -242,13 +347,17 @@ pub fn edit_stop(text: &[u8], at: u64) -> u64 {
 
 // One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
 pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
-    raster_inner(font, text, style, false)
+    raster_inner(font, b"", text, style, false)
 }
 
 // For conversation text, preserve the advances of unsupported characters
 // and show the font’s missing-glyph box rather than dropping the whole row.
 pub fn raster_with_boxes(font: &[u8], text: &[u8], style: Style) -> Run? {
-    raster_inner(font, text, style, true)
+    raster_inner(font, b"", text, style, true)
+}
+
+pub fn raster_with_fallback(font: &[u8], fallback: &[u8], text: &[u8], style: Style) -> Run? {
+    raster_inner(font, fallback, text, style, true)
 }
 
 // Keep the font and its outline cache warm for a group of labels. No font
@@ -272,7 +381,7 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
         defer hb_font_destroy(f);
         for i in labels.len() {
             if let Some(run) = shape(f, labels[i].bytes(), style.tabular, 1024) {
-                receive(i, draw_run(f, run.infos, run.positions, false));
+                receive(i, draw_run(f, CPtr::null(), run, false));
             } else {
                 receive(i, None);
             }
@@ -280,16 +389,20 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
     }
 }
 
-fn raster_inner(font: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
+fn raster_inner(font: &[u8], fallback: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
     unsafe {
         f := open_font(font, style)?;
         defer hb_font_destroy(f);
-        run := shape(f, text, style.tabular, 1024)?;
-        draw_run(f, run.infos, run.positions, boxes)
+        mut other := CPtr::null();
+        run := resolve(f, fallback, &mut other, text, style, 1024);
+        defer hb_font_destroy(other);
+        draw_run(f, other, run?, boxes)
     }
 }
 
-unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[], boxes: bool) -> Run? {
+unsafe fn draw_run(font: CPtr, other: CPtr, run: Shaped, boxes: bool) -> Run? {
+    infos := &run.infos;
+    positions := &run.positions;
     unsafe {
         draw := hb_raster_draw_create_or_fail();
         if draw.is_null() {
@@ -320,7 +433,8 @@ unsafe fn draw_run(font: CPtr, infos: Info[], positions: Position[], boxes: bool
                 x.f32() * unit,
                 y.f32() * unit
             );
-            if hb_raster_draw_glyph_or_fail(draw, font, glyph) == 0 {
+            face := if run.alternate.len() > 0 && run.alternate[i] != 0 { other } else { font };
+            if hb_raster_draw_glyph_or_fail(draw, face, glyph) == 0 {
                 return None;
             }
         }
@@ -457,6 +571,8 @@ fn fit(text: &[u8], whole: &Line, first: u64, width: f64) -> u64 {
 
 unsafe fn wrap(
     f: CPtr,
+    fallback: &[u8],
+    other: &mut CPtr,
     text: &[u8],
     style: Style,
     width: f64,
@@ -468,7 +584,7 @@ unsafe fn wrap(
         lines.push(Line { start: start, end: end, advance: 0.0, clusters: Cluster[] });
         return true;
     }
-    run := unsafe { shape(f, text[start..end], style.tabular, 4096) } ?? return false;
+    run := unsafe { resolve(f, fallback, other, text[start..end], style, 4096) } ?? return false;
     whole := metrics(&run, start, end) ?? return false;
     if whole.advance <= width && end - start <= 1024 && run.infos.len() <= 1024 {
         lines.push(whole);
@@ -485,7 +601,8 @@ unsafe fn wrap(
             if right - left > 1024 {
                 return false;
             }
-            part := unsafe { shape(f, text[left..right], style.tabular, 4096) } ?? return false;
+            part := unsafe { resolve(f, fallback, other, text[left..right], style, 4096) }
+                ?? return false;
             line := metrics(&part, left, right) ?? return false;
             if part.infos.len() <= 1024 && (line.advance <= width || stop == first + 1) {
                 lines.push(line);
@@ -504,6 +621,16 @@ unsafe fn wrap(
 // One bounded LTR fragment. Hard breaks separate lines but do not belong
 // to their byte ranges. Even the final empty line is a caret destination.
 pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> Line[] {
+    layout_with_fallback(font, b"", text, style, width)
+}
+
+pub fn layout_with_fallback(
+    font: &[u8],
+    fallback: &[u8],
+    text: &[u8],
+    style: Style,
+    width: f64
+) -> Line[] {
     if text.len() > 4096 || !text.is_utf8() || width != width {
         return Line[];
     }
@@ -513,13 +640,15 @@ pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> Line[] {
         // Allow for outline overhang and a two-em mask within raster limits.
         cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
         mut lines := Line[];
+        mut other := CPtr::null();
         mut start: u64 = 0;
         while start <= text.len() {
             mut end := start;
             while end < text.len() && text[end] != 10 && text[end] != 13 {
                 end = end + 1;
             }
-            if !wrap(f, text, style, width.min(cap), start, end, &mut lines) {
+            if !wrap(f, fallback, &mut other, text, style, width.min(cap), start, end, &mut lines) {
+                hb_font_destroy(other);
                 return Line[];
             }
             start = end + 1;
@@ -527,6 +656,7 @@ pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> Line[] {
                 start = start + 1;
             }
         }
+        hb_font_destroy(other);
         lines
     }
 }
