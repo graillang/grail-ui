@@ -57,7 +57,10 @@ fn main() {
     assert(ui_type::raster(&font, "", regular).is_none());
     assert(ui_type::raster(&font, " ", regular).is_none());
     assert(ui_type::raster(&font, "A\u{10ffff}", regular).is_none());
-    assert(ui_type::raster_with_boxes(&font, "A\u{10ffff}", regular).expect("missing glyph").glyphs == 2);
+    assert(
+        ui_type::raster_with_boxes(&font, "A\u{10ffff}", regular).expect("missing glyph").glyphs
+            == 2
+    );
 
     // The text slice handed to raster must match the line and caret metrics.
     text := "AV Café\r\n\n e\u{301}\n";
@@ -110,4 +113,14 @@ fn main() {
     e.select_all();
     assert(e.mark("q") && e.insert("é"));
     assert(e.text() == "é" && e.marked().len() == 0 && e.caret() == 2);
+    assert(!e.insert("\n"));
+    mut m := ui_edit::multiline();
+    assert(m.insert("1\r\n2\n"));
+    three := ui_type::layout(&font, m.text(), regular, 100.0);
+    m.vertical(&three, false, false);
+    assert(m.caret() == 3);
+    m.step(&three, false, true);
+    assert(m.selected() == "\r\n");
+    m.delete(&three, false);
+    assert(m.text() == "12\n" && m.caret() == 1);
 }
