@@ -10,6 +10,12 @@ style := ui_type::Style { px: 13.0 * scale, weight: 500.0, tabular: true };
 run := ui_type::raster(font_bytes, label_bytes, style);
 ```
 
+For labels sharing a style, `ui_type::raster_batch(&font, &names, style,
+|index, result| { ... })` opens the font once. `names` is a `string[]`.
+The callback receives a `Run?` for every entry in input order, including
+`None` for each failed label. Consume or upload it before moving on to
+avoid retaining the entire batch. Each run has the same bounds as `raster`.
+
 Call on label, font, style or physical scale changes, not each frame. Both
 inputs are borrowed byte views. Use a trusted outline font (face zero) and
 one horizontal UTF-8 segment per raster call. HarfBuzz guesses segment
