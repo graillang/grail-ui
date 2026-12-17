@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.8.0 adds optional FriBidi visual runs and HarfBuzz mixed-direction line rendering with logical UTF-8 cluster ranges. Existing LTR APIs are unchanged.
+
 - Add `ui_geometry::stroke` for density-aware line and ring coverage down to subpixel widths.
 
 - Add `grail-ui-access` 0.1.0, an optional read-only AT-SPI adapter for Linux x86-64 via AccessKit C 0.24.0.

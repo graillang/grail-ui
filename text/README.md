@@ -75,6 +75,59 @@ Very wide requests are capped to leave room for overhang and a two-em mask;
 actual ink bounds are checked by raster. Invalid inputs, unsupported cluster
 order or an indivisible cluster exceeding slice limits return `[]`.
 
+## Optional bidirectional runs (Linux)
+
+`ui_bidi::resolve(text, breaks) -> Paragraph?` maps logical UTF-8 bytes to
+visual runs, **not pixels or caret positions**. This separate module loads
+`libfribidi.so.0` at runtime (tested with FriBidi 1.0.18 on x86-64 Linux).
+Existing LTR APIs are unchanged. Set `TEST_FRIBIDI=1` to require
+the optional library when running the package tests.
+
+Pass one nonempty paragraph of up to 4096 bytes, without paragraph
+separators. `breaks` contains strictly increasing interior byte offsets of
+soft wraps; use `&u64[]` for one line. Choose breaks at shaping-cluster
+boundaries. The resolver checks UTF-8 boundaries only. Invalid input,
+missing libraries or symbols and resolution errors return `None`.
+
+`rtl` is the paragraph direction (first strong, otherwise LTR). `lines`
+contains one array per line, in reading sequence from top to bottom. Each
+array lists runs from left to right. Every `Run` covers `[start, end)` in
+the original paragraph, including controls. Odd `level` means RTL.
+
+For a wrapped message, resolve the whole paragraph with the chosen break
+(here after `Status: `), then give `visual_line` the **same** paragraph
+and one line of runs. Use a trusted face covering the text or provide a
+second outline face as the fallback (`b""` disables it).
+
+```grl
+message := "Status: שלום 42";
+p := ui_bidi::resolve(message.bytes(), &u64[8]).expect("bidi resolution");
+for runs in &p.lines {
+    line := ui_type::visual_line(font, fallback, message.bytes(), style, runs)
+        .expect("display line");
+    // Place line.image at (origin + left, baseline - top), advancing
+    // the baseline per line. Skip texture creation when image.w == 0.
+}
+```
+
+Each `VisualLine` has a physical-pixel `advance`, one RGBA `image` and
+left-to-right `clusters` from the same glyphs. For each `VisualCluster`,
+`x` is relative to the line origin, not the image. Its logical UTF-8 range
+is `[start, end)`; when `rtl`, the left edge maps to `end`, otherwise to
+`start`. Highlight intersecting visual intervals separately and copy the
+logical bytes. Zero-width controls need no highlight. Do not pass visual
+clusters to the LTR editor.
+
+The renderer sets HarfBuzz direction explicitly and splits on script
+changes. Common and Inherited characters follow the previous script or,
+at the start, the first strong script. This is not full Script_Extensions
+itemization. Missing glyphs use the existing fallback/box policy. Supply
+unmodified resolver output; byte coverage and bounds are checked, not
+whether levels match the paragraph. Wrapping, hit testing and selection
+are caller policies. Lines exceeding 1024 bytes or glyphs, invalid ranges
+and raster failures return `None`. Blank lines with advances have a
+zero-sized image.
+
 ## Editing a prompt
 
 `use ui_edit;` and create `mut e := ui_edit::empty();`. `e.text()` is a
