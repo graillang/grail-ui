@@ -12,8 +12,8 @@ run := ui_type::raster(font_bytes, label_bytes, style);
 
 Call on label, font, style or physical scale changes, not each frame. Both
 inputs are borrowed byte views. Use a trusted outline font (face zero) and
-one horizontal UTF-8 segment. HarfBuzz guesses segment properties; no bidi
-layout, fallback or line breaking. `wght` and `tnum` require font support.
+one horizontal UTF-8 segment per raster call. HarfBuzz guesses segment
+properties; no bidi layout or font fallback. `wght` and `tnum` require font support.
 
 `Some(run)` owns `w × h` pixels, top row first, pitch `4 * w`, byte order
 R G B A (white with straight grayscale coverage in alpha). Place at
@@ -26,10 +26,32 @@ and glyphs, 1–256 px/em, weight 1–1000, advance up to 8192 px and copied
 mask up to 8192 bytes/row, 1024 rows and 2 MiB. These checks do not bound
 HarfBuzz internal allocations or sandbox font parsing.
 
+## Transcript fragments
+
+`ui_type::layout(font_bytes, text_bytes, style, width) -> Line[]` measures
+up to 4096 UTF-8 bytes of LTR text without rendering. `width` is in physical
+pixels. Lines and clusters have absolute half-open byte ranges `start..end`
+and an `advance`. Each line's `clusters` are caret intervals: `x` through
+`x + advance` relative to the line origin. Use their midpoints for hit tests.
+A cluster can span several code points or glyphs.
+
+LF, CRLF and CR separate lines and are excluded from ranges. Empty lines,
+including after a trailing break, are retained. Soft wrapping prefers breaks
+after ASCII spaces or tabs, preserving them; otherwise it breaks at shaped
+clusters. Even at zero width one cluster advances. Tabs use font metrics,
+not tab stops. Missing glyphs retain the font's `.notdef` advance. Raster
+still returns `None` for missing glyphs or no ink.
+
+Lines are reshaped as standalone slices and limited to 1024 bytes and glyphs.
+Very wide requests are capped to leave room for overhang and a two-em mask;
+actual ink bounds are checked by raster. Invalid inputs, unsupported cluster
+order or an indivisible cluster exceeding slice limits return `[]`.
+
 Run `grail check` and `grail test` here. Set `ADWAITA_SANS_TTF` to the path
 of the variable AdwaitaSans-Regular.ttf if not installed under
 `/usr/share/fonts/Adwaita/`. No font is distributed with the package.
 
 ## Changelog
 
+- 0.2.0: Measure and wrap bounded LTR fragments with UTF-8 caret ranges.
 - 0.1.0: Shape and rasterize a label into a single coverage bitmap with bearings and advance.

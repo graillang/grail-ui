@@ -60,6 +60,7 @@ extern "C" lib "harfbuzz" fn hb_blob_create_or_fail(
 ) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_blob_destroy(blob: CPtr);
 extern "C" lib "harfbuzz" fn hb_face_create_or_fail(blob: CPtr, index: u32) -> CPtr;
+extern "C" lib "harfbuzz" fn hb_face_get_glyph_count(face: CPtr) -> u32;
 extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
@@ -108,19 +109,20 @@ extern "C" lib "harfbuzz-raster" fn hb_raster_image_destroy(image: CPtr);
 extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_buffer(image: CPtr) -> CPtr;
 extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_extents(image: CPtr, extents: &mut Extents);
 
-// One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
-pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
-    if font.len() == 0 || font.len() > 67108864 || text.len() == 0 || text.len() > 1024 {
+struct Shaped {
+    infos: Info[],
+    positions: Position[]
+}
+
+// READONLY: the caller must keep the borrowed bytes alive until font_destroy.
+// The returned font holds references to both the face and the blob.
+unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
+    if font.len() == 0 || font.len() > 67108864 {
         return None;
     }
     if !(style.px >= 1.0 && style.px <= 256.0 && style.weight >= 1.0 && style.weight <= 1000.0) {
         return None;
     }
-    if !text.is_utf8() {
-        return None;
-    }
-    // READONLY: the borrow encloses even the last native reference. No
-    // callback, retained state or borrowed storage in the returned Run.
     unsafe {
         blob := hb_blob_create_or_fail(
             font.cptr(),
@@ -138,13 +140,26 @@ pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
             return None;
         }
         defer hb_face_destroy(face);
+        if hb_face_get_glyph_count(face) == 0 {
+            return None;
+        }
         f := hb_font_create(face);
-        defer hb_font_destroy(f);
+        if f.is_null() {
+            return None;
+        }
         scale := (style.px * 64.0 + 0.5).i32();
         hb_font_set_scale(f, scale, scale);
         wght := Variation { tag: 0x77676874, value: style.weight.f32() };
         hb_font_set_variations(f, wght, 1);
+        Some(f)
+    }
+}
 
+unsafe fn shape(f: CPtr, text: &[u8], style: Style, limit: u64) -> Shaped? {
+    if text.len() == 0 || text.len() > limit || !text.is_utf8() {
+        return None;
+    }
+    unsafe {
         buf := hb_buffer_create();
         defer hb_buffer_destroy(buf);
         n := text.len().i32();
@@ -155,7 +170,7 @@ pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
             return None;
         }
         count := hb_buffer_get_length(buf).u64();
-        if count == 0 || count > 1024 || hb_buffer_allocation_successful(buf) == 0 {
+        if count == 0 || count > limit || hb_buffer_allocation_successful(buf) == 0 {
             return None;
         }
         // Both arrays have buffer length elements until the next mutation.
@@ -164,7 +179,22 @@ pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
         if infos.is_null() || positions.is_null() {
             return None;
         }
-        draw_run(f, infos.to_vec<Info>(count), positions.to_vec<Position>(count))
+        Some(
+            Shaped {
+                infos: infos.to_vec<Info>(count),
+                positions: positions.to_vec<Position>(count),
+            }
+        )
+    }
+}
+
+// One horizontal UTF-8 segment, one borrowed font (face 0), no fallback.
+pub fn raster(font: &[u8], text: &[u8], style: Style) -> Run? {
+    unsafe {
+        f := open_font(font, style)?;
+        defer hb_font_destroy(f);
+        run := shape(f, text, style, 1024)?;
+        draw_run(f, run.infos, run.positions)
     }
 }
 
@@ -258,4 +288,154 @@ fn pixels(mask: u8[], e: Extents, pen: i64, glyphs: u64) -> Run? {
             glyphs: glyphs,
         }
     )
+}
+
+// Absolute half-open UTF-8 byte ranges. Positions are physical pixels from
+// the left edge of this line; several glyphs can share one caret interval.
+@copy pub struct Cluster {
+    pub start: u64,
+    pub end: u64,
+    pub x: f64,
+    pub advance: f64
+}
+
+pub struct Line {
+    pub start: u64,
+    pub end: u64,
+    pub advance: f64,
+    pub clusters: Cluster[]
+}
+
+// HarfBuzz defaults to monotone grapheme clusters. Only ascending (LTR)
+// runs are supported. Keep missing glyph advances, not their outlines.
+fn metrics(run: &Shaped, start: u64, end: u64) -> Line? {
+    mut clusters := Cluster[];
+    mut pen: i64 = 0;
+    mut i: u64 = 0;
+    mut at := start;
+    while i < run.infos.len() {
+        key := run.infos[i].cluster;
+        if start + key.u64() != at {
+            return None;
+        }
+        before := pen;
+        while i < run.infos.len() && run.infos[i].cluster == key {
+            if run.positions[i].dy != 0 {
+                return None;
+            }
+            pen = pen + run.positions[i].dx.i64();
+            i = i + 1;
+        }
+        next := if i == run.infos.len() { end } else { start + run.infos[i].cluster.u64() };
+        if next <= at || next > end || pen < before {
+            return None;
+        }
+        clusters.push(
+            Cluster {
+                start: at,
+                end: next,
+                x: before.f64() / 64.0,
+                advance: (pen - before).f64() / 64.0,
+            }
+        );
+        at = next;
+    }
+    Some(Line { start: start, end: end, advance: pen.f64() / 64.0, clusters: clusters })
+}
+
+// Prefer breaking after spaces. Never trim text or split a shaped cluster.
+fn fit(text: &[u8], whole: &Line, first: u64, width: f64) -> u64 {
+    origin := whole.clusters[first];
+    mut word := first;
+    mut i := first;
+    while i < whole.clusters.len() {
+        c := whole.clusters[i];
+        if c.end - origin.start > 1024 || c.x + c.advance - origin.x > width {
+            if word > first {
+                return word;
+            }
+            return i.max(first + 1);
+        }
+        i = i + 1;
+        if text[c.start] == 32 || text[c.start] == 9 {
+            word = i;
+        }
+    }
+    i
+}
+
+unsafe fn wrap(
+    f: CPtr,
+    text: &[u8],
+    style: Style,
+    width: f64,
+    start: u64,
+    end: u64,
+    lines: &mut Line[]
+) -> bool {
+    if start == end {
+        lines.push(Line { start: start, end: end, advance: 0.0, clusters: Cluster[] });
+        return true;
+    }
+    run := unsafe { shape(f, text[start..end], style, 4096) } ?? return false;
+    whole := metrics(&run, start, end) ?? return false;
+    if whole.advance <= width && end - start <= 1024 && run.infos.len() <= 1024 {
+        lines.push(whole);
+        return true;
+    }
+    mut first: u64 = 0;
+    while first < whole.clusters.len() {
+        left := whole.clusters[first].start;
+        mut stop := fit(text, &whole, first, width);
+        // Shape each final slice in isolation, as raster does. Removing a
+        // kern pair at the boundary can make it wider than the estimate.
+        while stop > first {
+            right := whole.clusters[stop - 1].end;
+            if right - left > 1024 {
+                return false;
+            }
+            part := unsafe { shape(f, text[left..right], style, 4096) } ?? return false;
+            line := metrics(&part, left, right) ?? return false;
+            if part.infos.len() <= 1024 && (line.advance <= width || stop == first + 1) {
+                lines.push(line);
+                first = stop;
+                break;
+            }
+            if stop == first + 1 {
+                return false;
+            }
+            stop = stop - 1;
+        }
+    }
+    true
+}
+
+// One bounded LTR fragment. Hard breaks separate lines but do not belong
+// to their byte ranges. Even the final empty line is a caret destination.
+pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> Line[] {
+    if text.len() > 4096 || !text.is_utf8() || width != width {
+        return Line[];
+    }
+    unsafe {
+        f := open_font(font, style) ?? return Line[];
+        defer hb_font_destroy(f);
+        // Allow for outline overhang and a two-em mask within raster limits.
+        cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
+        mut lines := Line[];
+        mut start: u64 = 0;
+        while start <= text.len() {
+            mut end := start;
+            while end < text.len() && text[end] != 10 && text[end] != 13 {
+                end = end + 1;
+            }
+            if !wrap(f, text, style, width.min(cap), start, end, &mut lines) {
+                return Line[];
+            }
+            start = end + 1;
+            if start < text.len() && text[end] == 13 && text[start] == 10 {
+                start = start + 1;
+            }
+        }
+        lines
+    }
 }
