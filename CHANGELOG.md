@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.5.0 adds `raster_batch` to reuse a shaped font across a group of labels.
+
 - `grail-ui-text` 0.4.0 supports multiline editing and vertical cursor movement, treating CRLF as one stop.
 
 - `grail-ui-text` 0.3.0 adds one-paragraph UTF-8 editing with selection, cluster navigation and separate IME preview.

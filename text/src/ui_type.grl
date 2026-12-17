@@ -199,6 +199,35 @@ pub fn raster_with_boxes(font: &[u8], text: &[u8], style: Style) -> Run? {
     raster_inner(font, text, style, true)
 }
 
+// Keep the font and its outline cache warm for a group of labels. No font
+// pointer escapes the borrowed byte slice. One result per input, in order.
+pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
+    font: &[u8],
+    labels: &string[],
+    style: Style,
+    mut receive: F
+) {
+    if labels.len() == 0 {
+        return;
+    }
+    unsafe {
+        let Some(f) = open_font(font, style) else {
+            for i in labels.len() {
+                receive(i, None);
+            }
+            return;
+        };
+        defer hb_font_destroy(f);
+        for i in labels.len() {
+            if let Some(run) = shape(f, labels[i].bytes(), style, 1024) {
+                receive(i, draw_run(f, run.infos, run.positions, false));
+            } else {
+                receive(i, None);
+            }
+        }
+    }
+}
+
 fn raster_inner(font: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
     unsafe {
         f := open_font(font, style)?;

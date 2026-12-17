@@ -32,6 +32,22 @@ fn main() {
     assert(user.advance > 28.0 && user.advance < 30.0);
     assert(factory.left == 1 && factory.top == 10 && factory.h > factory.top);
     assert(ink(&factory) > ink(&user));
+    // A missing label must not shift later results into a different column.
+    names := string["Factory", "", "User"];
+    mut seen: u64 = 0;
+    ui_type::raster_batch(&font, &names, regular, |i, result| {
+        assert(i == seen);
+        if let Some(run) = result {
+            assert(i != 1);
+            original := if i == 0 { &factory } else { &user };
+            assert(run.rgba == original.rgba && run.advance == original.advance);
+            assert(run.left == original.left && run.top == original.top);
+        } else {
+            assert(i == 1);
+        }
+        seen += 1;
+    });
+    assert(seen == names.len());
     // F's top bar must precede the descender of y, even on padded rows.
     assert(factory.rgba[3] > 0 && factory.rgba[((factory.h - 1) * factory.w * 4).u64() + 3] == 0);
 
