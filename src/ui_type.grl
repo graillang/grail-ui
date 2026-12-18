@@ -559,7 +559,8 @@ fn pixels(mask: u8[], e: Extents, pen: i64, glyphs: u64) -> Run? {
     pub start: u64,
     pub end: u64,
     pub x: f64,
-    pub advance: f64
+    pub advance: f64,
+    pub rtl: bool = false
 }
 
 pub struct Line {
@@ -751,6 +752,28 @@ pub struct VisualLine {
     pub clusters: VisualCluster[],
     pub advance: f64,
     pub image: Run
+}
+
+// Retain physical x positions while returning logical, contiguous byte ranges
+// for edits. Offsets are relative to the same paragraph as visual_line.
+pub fn edit_line(line: &VisualLine, start: u64, end: u64) -> Line? {
+    if end <= start || end - start > 4096 { return None; }
+    mut span := u64[0; end - start];
+    for i, c in &line.clusters {
+        if c.start < start || c.end <= c.start || c.end > end { return None; }
+        span[c.start - start] = i + 1;
+    }
+    mut clusters := Cluster[];
+    mut at := start;
+    while at < end {
+        index := span[at - start];
+        if index == 0 { return None; }
+        c := line.clusters[index - 1];
+        clusters.push(Cluster { start: c.start, end: c.end, x: c.x, advance: c.advance, rtl: c.rtl });
+        at = c.end;
+    }
+    if clusters.len() != line.clusters.len() { return None; }
+    Some(Line { start, end, advance: line.advance, clusters })
 }
 
 @copy struct Item {

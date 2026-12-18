@@ -164,8 +164,13 @@ left-to-right `clusters` from the same glyphs. For each `VisualCluster`,
 `x` is relative to the line origin, not the image. Its logical UTF-8 range
 is `[start, end)`; when `rtl`, the left edge maps to `end`, otherwise to
 `start`. Highlight intersecting visual intervals separately and copy the
-logical bytes. Zero-width controls need no highlight. Do not pass visual
-clusters to the LTR editor.
+logical bytes. Zero-width controls need no highlight. To edit, pass each
+`VisualLine` and its paragraph-relative byte bounds to `ui_type::edit_line`.
+It preserves each physical position and direction but orders `Line.clusters`
+by source byte. Offset these ranges into the document before passing them
+to the editor. `click` and `vertical` use visual positions. `step` and
+`delete` use logical order. `ui_edit::caret_x` uses the leading edge of
+the next cluster when two positions share a logical byte offset.
 
 The renderer sets HarfBuzz direction explicitly and splits on script
 changes. Common and Inherited characters follow the previous script or,
@@ -219,6 +224,7 @@ distributed with the package.
 
 ## Changelog
 
+- 0.13.0: `edit_line` and `caret_x` for mixed-direction editing.
 - 0.12.0: Quarter-pixel horizontal phases for outline masks.
 
 - 0.11.1: Load optional FriBidi on Windows without importing `dl.dll`.
