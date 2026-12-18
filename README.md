@@ -58,7 +58,7 @@ The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 023433b346120819a08379be7aec22d7438c8906 grail-ui
+grail add --git https://github.com/sashaduke/grail-ui.git --rev a2a6b85d5cfee0bfac00271a2ff3150371c740d2 grail-ui
 ```
 
 ## Optional text package
@@ -71,7 +71,7 @@ at the exact `text/` subtree, including its manifest and license. Pin that
 revision as a second dependency if your build provides the native libraries:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 93e1ff54d351573168c87486acab6ab0dd3ee814 grail-ui-text
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 3e40fbf580a065673c8e9a80ea7883dd56273515 grail-ui-text
 ```
 
 The same approach works for the optional `access-v*` package. Check the
