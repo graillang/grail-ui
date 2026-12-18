@@ -58,7 +58,7 @@ The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 09b957e3bfdc67d23b1d451d568287debb502f61 grail-ui
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 161f2bbeac4f68ed96cb80e1289006b54735a41c grail-ui
 ```
 
 ## Optional text package
@@ -78,7 +78,7 @@ The same approach works for the optional `access-v*` package. Check the
 [adapter prerequisites](access/) before enabling it on Linux x86-64.
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev ab3f5e1d1d945a90ad257085aa72ff89a35a8c74 grail-ui-access
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 433587eaa23446d50f0a078a58f3a953746cb1a4 grail-ui-access
 ```
 
 ## Display assumptions
