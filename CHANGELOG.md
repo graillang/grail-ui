@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.12.0 renders outline masks at quarter-pixel horizontal offsets without changing advances.
+
 - `grail-ui-text` 0.11.1 removes the POSIX loader import from Windows builds.
 
 - `grail-ui-text` 0.11.0 supports wrapped paragraphs combining two outline faces with color glyphs.

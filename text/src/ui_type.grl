@@ -387,8 +387,11 @@ pub fn raster_with_boxes(font: &[u8], text: &[u8], style: Style) -> Run? {
     raster_inner(font, b"", text, style, true)
 }
 
-pub fn raster_with_fallback(font: &[u8], fallback: &[u8], text: &[u8], style: Style) -> Run? {
-    raster_inner(font, fallback, text, style, true)
+// Place at the integer pixel origin; phase shifts only the coverage mask
+// right by 0, 1, 2 or 3 quarters of a physical pixel, never the advance.
+pub fn raster_with_fallback(font: &[u8], fallback: &[u8], text: &[u8], style: Style, phase: u64 = 0) -> Run? {
+    if phase >= 4 { return None; }
+    raster_inner(font, fallback, text, style, true, phase)
 }
 
 // Keep the font and its outline cache warm for a group of labels. No font
@@ -420,14 +423,14 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
     }
 }
 
-fn raster_inner(font: &[u8], fallback: &[u8], text: &[u8], style: Style, boxes: bool) -> Run? {
+fn raster_inner(font: &[u8], fallback: &[u8], text: &[u8], style: Style, boxes: bool, phase: u64 = 0) -> Run? {
     unsafe {
         f := open_font(font, style)?;
         defer hb_font_destroy(f);
         mut other := CPtr::null();
         run := resolve(f, fallback, &mut other, text, style, 1024);
         defer hb_font_destroy(other);
-        draw_run(f, other, &(run?), boxes)
+        draw_run(f, other, &(run?), boxes, false, false, phase)
     }
 }
 
@@ -437,7 +440,8 @@ unsafe fn draw_run(
     run: &Shaped,
     boxes: bool,
     keep_blank: bool = false,
-    outline_only: bool = false
+    outline_only: bool = false,
+    phase: u64 = 0
 ) -> Run? {
     infos := &run.infos;
     positions := &run.positions;
@@ -471,7 +475,7 @@ unsafe fn draw_run(
                 0.0,
                 0.0,
                 unit,
-                x.f32() * unit,
+                x.f32() * unit + phase.f32() * 0.25,
                 y.f32() * unit
             );
             face := if run.alternate.len() > 0 && run.alternate[i] != 0 { other } else { font };
