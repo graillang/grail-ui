@@ -1,4 +1,5 @@
 module ui_access;
+use strings;
 
 // Linux x86_64. AccessKit C 0.24.0; load only an explicitly trusted build.
 extern "C" lib "c" fn dlopen(path: CStr, flags: i32) -> u64;
@@ -43,6 +44,33 @@ extern "C" fn deliver(slot: u64) -> u64 {
     }
 }
 
+// One visual line, including a final hard break if present. Each length
+// counts bytes for one selectable unit. Pass CRLF as one unit.
+pub struct TextRun { pub lengths: u8[] }
+
+@c struct Selection { anchor: u64, start: u64, focus: u64, end: u64 }
+
+fn selection(value: &str, runs: &TextRun[], anchor: u64, caret: u64, parent: u64) -> Selection? {
+    if runs.len() == 0 || runs.len() > 4097 || value.len() > 65536 { return None; }
+    mut at: u64 = 0;
+    mut sel := Selection { anchor: 0, start: 0, focus: 0, end: 0 };
+    for i in runs.len() {
+        id := (parent << 32) + i + 1;
+        sizes := &runs[i].lengths;
+        if sizes.len() == 0 && i+1 != runs.len() { return None; }
+        for j in (sizes.len() + 1) {
+            if at == anchor { sel.anchor = id; sel.start = j; }
+            if at == caret { sel.focus = id; sel.end = j; }
+            if j == sizes.len() { break; }
+            n := sizes[j].u64();
+            if n == 0 || at + n > value.len() || !value.bytes()[at..at+n].is_utf8() { return None; }
+            at += n;
+        }
+    }
+    if at != value.len() || sel.anchor == 0 || sel.focus == 0 { return None; }
+    Some(sel)
+}
+
 pub enum Role {
     Label,
     Image,
@@ -79,6 +107,8 @@ pub struct Bridge {
     node_set_label_with_length: CMutPtr,
     node_set_value_with_length: CMutPtr,
     node_set_bounds: CMutPtr,
+    node_set_character_lengths: CMutPtr,
+    node_set_text_selection: CMutPtr,
     tree_update_with_focus: CMutPtr,
     tree_update_free: CMutPtr,
     tree_info_new: CMutPtr,
@@ -144,6 +174,9 @@ pub fn open(path: &str) -> Bridge? {
         if node_set_bounds.is_null() {
             return None;
         }
+        node_set_character_lengths := dlsym(lib, "accesskit_node_set_character_lengths\0".cstr());
+        node_set_text_selection := dlsym(lib, "accesskit_node_set_text_selection\0".cstr());
+        if node_set_character_lengths.is_null() || node_set_text_selection.is_null() { return None; }
         tree_update_with_focus := dlsym(lib, "accesskit_tree_update_with_focus\0".cstr());
         if tree_update_with_focus.is_null() {
             return None;
@@ -190,6 +223,8 @@ pub fn open(path: &str) -> Bridge? {
                 node_set_label_with_length,
                 node_set_value_with_length,
                 node_set_bounds,
+                node_set_character_lengths,
+                node_set_text_selection,
                 tree_update_with_focus,
                 tree_update_free,
                 tree_info_new,
@@ -237,7 +272,16 @@ impl Bridge {
         true
     }
 
-    pub fn item(
+    pub fn item(&mut self, role: Role, label: &str, value: &str, focused: bool, x: f64, y: f64, w: f64, h: f64) {
+        self.add(role, label, value, focused, x, y, w, h, &TextRun[], 0, 0);
+    }
+
+    pub fn editor(&mut self, label: &str, value: &str, focused: bool, x: f64, y: f64, w: f64, h: f64,
+        runs: &TextRun[], anchor: u64, caret: u64) {
+        self.add(.Editor, label, value, focused, x, y, w, h, runs, anchor, caret);
+    }
+
+    fn add(
         &mut self,
         role: Role,
         label: &str,
@@ -246,7 +290,10 @@ impl Bridge {
         x: f64,
         y: f64,
         w: f64,
-        h: f64
+        h: f64,
+        runs: &TextRun[],
+        anchor: u64,
+        caret: u64
     ) {
         if self.root == 0 || w <= 0.0 || h <= 0.0 {
             return;
@@ -284,6 +331,28 @@ impl Bridge {
                             value.bytes().cptr(),
                             value.len()
                         );
+                }
+            }
+            if role_num == 31 {
+                if let Some(sel) = selection(value, runs, anchor, caret, self.last) {
+                    mut at: u64 = 0;
+                    for i in runs.len() {
+                        id := (self.last << 32) + i + 1;
+                        child := self.node_new.as_cfn<cfn(u8) -> u64>()(1);
+                        sizes := &runs[i].lengths;
+                        start := at;
+                        for n in sizes { at += n.u64(); }
+                        // AccessKit requires a value even on a trailing empty line.
+                        ptr := if at == start { b"\0".cptr() } else { value.bytes()[start..at].cptr() };
+                        self.node_set_value_with_length.as_cfn<cfn(u64, CPtr, u64) -> ()>()(child, ptr, at - start);
+                        if at > start {
+                            self.node_set_character_lengths.as_cfn<cfn(u64, u64, CPtr) -> ()>()(
+                                child, sizes.len(), sizes.cptr());
+                        }
+                        self.node_push_child.as_cfn<cfn(u64, u64) -> ()>()(node, id);
+                        self.tree_update_push_node.as_cfn<cfn(u64, u64, u64) -> ()>()(self.update, id, child);
+                    }
+                    self.node_set_text_selection.as_cfn<cfn(u64, byval Selection) -> ()>()(node, sel);
                 }
             }
             rect := Bounds { x0: x, y0: y, x1: x + w, y1: y + h };
