@@ -47,6 +47,26 @@ fn main() {
                 if row.image.rgba[b+3] > 0 && row.image.rgba[b] != row.image.rgba[b+2] { color = true; }
             }
             assert(color);
+            cjk := host::env("NOTO_SANS_CJK_TTC");
+            if cjk.len() != 0 {
+                alt := host::read_file(&cjk);
+                mixed := "東京 🦉 東京 🦉 東京 🦉 東京 🦉".bytes();
+                wrapped := ui_type::layout_with_fallback(&font, &alt, mixed, style, 70.0 * scale, &emoji);
+                assert(wrapped.len() == 4);
+                for line in &wrapped {
+                    assert(line.color);
+                    piece := mixed[line.start..line.end];
+                    painted := ui_type::color_line(&font, &emoji, piece, style, 0xffffff, &alt).expect("mixed");
+                    assert(painted.image.advance == line.advance);
+                    assert(painted.line.clusters.len() == line.clusters.len());
+                    for i in line.clusters.len() {
+                        a := painted.line.clusters[i];
+                        b := line.clusters[i];
+                        assert(a.start + line.start == b.start && a.end + line.start == b.end);
+                        assert(a.x == b.x && a.advance == b.advance);
+                    }
+                }
+            }
         }
     }
     if host::env("TEST_FRIBIDI") == "1" {

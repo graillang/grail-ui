@@ -229,6 +229,13 @@ unsafe fn resolve(
     script: u32 = 0.u32()
 ) -> Shaped? {
     base := unsafe { shape(f, text, style.tabular, limit, direction, script) }?;
+    unsafe { substitute(base, fallback, other, text, style, limit, 1, direction, script) }
+}
+
+unsafe fn substitute(
+    base: Shaped, fallback: &[u8], other: &mut CPtr, text: &[u8], style: Style,
+    limit: u64, face: u8, direction: i32, script: u32
+) -> Shaped? {
     if fallback.len() == 0 {
         return Some(base);
     }
@@ -278,7 +285,7 @@ unsafe fn resolve(
             }
         }
         if need && complete {
-            add_range(&mut out, &alt, b, j, 1);
+            add_range(&mut out, &alt, b, j, face);
         } else {
             add_range(&mut out, &base, a, i, 0);
         }
@@ -305,7 +312,7 @@ fn add_range(out: &mut Shaped, source: &Shaped, start: u64, end: u64, face: u8) 
                 }
             );
         out.positions.push(Position { dx: p.dx, dy: p.dy, x: p.x, y: p.y, var: p.var });
-        out.alternate.push(face);
+        out.alternate.push(if face == 0 && source.alternate.len() != 0 { source.alternate[k] } else { face });
     }
 }
 
@@ -430,7 +437,7 @@ unsafe fn draw_run(
     run: &Shaped,
     boxes: bool,
     keep_blank: bool = false,
-    primary_only: bool = false
+    outline_only: bool = false
 ) -> Run? {
     infos := &run.infos;
     positions := &run.positions;
@@ -455,7 +462,7 @@ unsafe fn draw_run(
             if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
                 return None;
             }
-            if primary_only && run.alternate[i] != 0 {
+            if outline_only && run.alternate[i] == 2 {
                 continue;
             }
             hb_raster_draw_set_transform(
@@ -555,13 +562,15 @@ pub struct Line {
     pub start: u64,
     pub end: u64,
     pub advance: f64,
-    pub clusters: Cluster[]
+    pub clusters: Cluster[],
+    pub color: bool = false
 }
 
 // HarfBuzz defaults to monotone grapheme clusters. Only ascending (LTR)
 // runs are supported. Keep missing glyph advances, not their outlines.
 fn metrics(run: &Shaped, start: u64, end: u64) -> Line? {
     mut clusters := Cluster[];
+    mut color := false;
     mut pen: i64 = 0;
     mut i: u64 = 0;
     mut at := start;
@@ -572,6 +581,7 @@ fn metrics(run: &Shaped, start: u64, end: u64) -> Line? {
         }
         before := pen;
         while i < run.infos.len() && run.infos[i].cluster == key {
+            if run.alternate.len() != 0 && run.alternate[i] == 2 { color = true; }
             if run.positions[i].dy != 0 {
                 return None;
             }
@@ -592,7 +602,7 @@ fn metrics(run: &Shaped, start: u64, end: u64) -> Line? {
         );
         at = next;
     }
-    Some(Line { start: start, end: end, advance: pen.f64() / 64.0, clusters: clusters })
+    Some(Line { start: start, end: end, advance: pen.f64() / 64.0, clusters: clusters, color })
 }
 
 // Prefer breaking after spaces. Never trim text or split a shaped cluster.
@@ -616,8 +626,20 @@ fn fit(text: &[u8], whole: &Line, first: u64, width: f64) -> u64 {
     i
 }
 
+// Prefer the primary, then a second outline face, then bitmap color.
+// Used both for estimating line breaks and shaping the final slices.
+unsafe fn colored(
+    f: CPtr, fallback: &[u8], other: &mut CPtr, emoji: &[u8], color: &mut CPtr,
+    text: &[u8], style: Style, limit: u64
+) -> Shaped? {
+    base := unsafe { resolve(f, fallback, other, text, style, limit) }?;
+    unsafe { substitute(base, emoji, color, text, style, limit, 2, 0, 0) }
+}
+
 unsafe fn wrap(
     f: CPtr,
+    emoji: &[u8],
+    color: &mut CPtr,
     fallback: &[u8],
     other: &mut CPtr,
     text: &[u8],
@@ -631,7 +653,7 @@ unsafe fn wrap(
         lines.push(Line { start: start, end: end, advance: 0.0, clusters: Cluster[] });
         return true;
     }
-    run := unsafe { resolve(f, fallback, other, text[start..end], style, 4096) } ?? return false;
+    run := unsafe { colored(f, fallback, other, emoji, color, text[start..end], style, 4096) } ?? return false;
     whole := metrics(&run, start, end) ?? return false;
     if whole.advance <= width && end - start <= 1024 && run.infos.len() <= 1024 {
         lines.push(whole);
@@ -648,7 +670,7 @@ unsafe fn wrap(
             if right - left > 1024 {
                 return false;
             }
-            part := unsafe { resolve(f, fallback, other, text[left..right], style, 4096) }
+            part := unsafe { colored(f, fallback, other, emoji, color, text[left..right], style, 4096) }
                 ?? return false;
             line := metrics(&part, left, right) ?? return false;
             if part.infos.len() <= 1024 && (line.advance <= width || stop == first + 1) {
@@ -676,7 +698,8 @@ pub fn layout_with_fallback(
     fallback: &[u8],
     text: &[u8],
     style: Style,
-    width: f64
+    width: f64,
+    emoji: &[u8] = b""
 ) -> Line[] {
     if text.len() > 4096 || !text.is_utf8() || width != width {
         return Line[];
@@ -688,13 +711,15 @@ pub fn layout_with_fallback(
         cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
         mut lines := Line[];
         mut other := CPtr::null();
+        mut color := CPtr::null();
         mut start: u64 = 0;
         while start <= text.len() {
             mut end := start;
             while end < text.len() && text[end] != 10 && text[end] != 13 {
                 end = end + 1;
             }
-            if !wrap(f, fallback, &mut other, text, style, width.min(cap), start, end, &mut lines) {
+            if !wrap(f, emoji, &mut color, fallback, &mut other, text, style, width.min(cap), start, end, &mut lines) {
+                hb_font_destroy(color);
                 hb_font_destroy(other);
                 return Line[];
             }
@@ -703,6 +728,7 @@ pub fn layout_with_fallback(
                 start = start + 1;
             }
         }
+        hb_font_destroy(color);
         hb_font_destroy(other);
         lines
     }
@@ -888,10 +914,10 @@ extern "C" lib "harfbuzz-raster" fn hb_raster_paint_set_transform(
 extern "C" lib "harfbuzz-raster" fn hb_raster_paint_glyph_or_fail(p: CPtr, f: CPtr, g: u32) -> i32;
 extern "C" lib "harfbuzz-raster" fn hb_raster_paint_render(p: CPtr) -> CPtr;
 
-// One short LTR label. Use normal outline rendering when no color fallback
+// One LTR line. Use normal outline rendering when no color fallback
 // is needed or this build cannot paint the requested glyphs.
-pub fn color_line(font: &[u8], emoji: &[u8], text: &[u8], style: Style, rgb: u32) -> ColorLine? {
-    if text.len() > 256 || emoji.len() == 0 {
+pub fn color_line(font: &[u8], emoji: &[u8], text: &[u8], style: Style, rgb: u32, fallback: &[u8] = b"") -> ColorLine? {
+    if text.len() > 1024 || emoji.len() == 0 {
         return None;
     }
     for b in text {
@@ -903,15 +929,17 @@ pub fn color_line(font: &[u8], emoji: &[u8], text: &[u8], style: Style, rgb: u32
         f := open_font(font, style)?;
         defer hb_font_destroy(f);
         mut other := CPtr::null();
-        result := resolve(f, emoji, &mut other, text, style, 256);
+        mut color := CPtr::null();
+        result := colored(f, fallback, &mut other, emoji, &mut color, text, style, 1024);
+        defer hb_font_destroy(color);
         defer hb_font_destroy(other);
         run := result?;
-        if run.alternate.len() == 0 {
+        if color.is_null() || run.alternate.len() == 0 {
             return None;
         }
         line := metrics(&run, 0, text.len())?;
         outline := draw_run(f, other, &run, false, true, true)?;
-        image := paint(other, &run, &outline, rgb)?;
+        image := paint(color, &run, &outline, rgb)?;
         Some(ColorLine { line, image })
     }
 }
@@ -927,7 +955,7 @@ unsafe fn paint(f: CPtr, run: &Shaped, outline: &Run, rgb: u32) -> Run? {
     mut count: u64 = 0;
     for i in run.infos.len() {
         pos := &run.positions[i];
-        if run.alternate[i] != 0 {
+        if run.alternate[i] == 2 {
             mut e: GlyphBox;
             if unsafe {
                 hb_font_get_glyph_extents(f, run.infos[i].glyph, &mut e)
@@ -975,7 +1003,7 @@ unsafe fn paint(f: CPtr, run: &Shaped, outline: &Run, rgb: u32) -> Run? {
         unit: f32 = 0.015625;
         for i in run.infos.len() {
             pos := &run.positions[i];
-            if run.alternate[i] != 0 {
+            if run.alternate[i] == 2 {
                 hb_raster_paint_set_transform(
                     p,
                     unit,
