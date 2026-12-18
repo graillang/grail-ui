@@ -1,8 +1,9 @@
 # Grail UI
 
-Shared native UI for Grail applications, released under the [MIT License](LICENSE). Mothership is the first consumer; a
-Borg desktop client should be able to use the same library without pulling a
-window system into `borg`, `borgd`, or a headless test.
+Shared native UI for Grail applications, released under the [MIT License](LICENSE).
+The core has no window system dependency. Mothership and the optional
+Borg desktop client use it without adding one to terminal clients, daemons
+or headless tests.
 
 Build each capability in a real product. Keep musical state, sessions and
 commands in the applications. Share the mechanics of drawing and interacting,
@@ -12,7 +13,6 @@ not a single look or a mandatory application shell.
 
 [Optional Linux accessibility](access/) publishes a read-only window tree
 through AccessKit and AT-SPI. No access library is linked into the core.
-
 
 `ui_geometry::pixel(edge, scale)` snaps a logical coordinate to a physical
 pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
@@ -50,21 +50,43 @@ The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-REV=$(git ls-remote https://github.com/sashaduke/grail-ui.git HEAD | cut -f1)
-grail add --git https://github.com/sashaduke/grail-ui.git --rev "$REV" grail-ui
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 9902b7454698c50aac4c79e39fc31155d4e13f3d grail-ui
 ```
 
 ## Optional text package
 
-[grail-ui-text](text/) shapes and rasterizes small horizontal labels using
-HarfBuzz. It is separate so geometry-only users do not link a font engine.
+[grail-ui-text](text/) uses HarfBuzz 15.2+ and its raster library for bounded
+text runs, including shaping, fallback and editor caret metrics. It is
+separate so geometry-only users do not link a font engine.
 Grail resolves Git packages at the repository root, so a `text-v*` tag points
 at the exact `text/` subtree, including its manifest and license. Pin that
 revision as a second dependency if your build provides the native libraries:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 4aff081ad48f5282ae635cae4fd5f3db8234c8a6 grail-ui-text
+grail add --git https://github.com/sashaduke/grail-ui.git --rev d5575a24b41c026d5212f2bb28ce6aaba07f3a6e grail-ui-text
 ```
+
+The same approach works for the optional `access-v*` package. Check the
+[adapter prerequisites](access/) before enabling it on Linux x86-64.
+
+```sh
+grail add --git https://github.com/sashaduke/grail-ui.git --rev ab3f5e1d1d945a90ad257085aa72ff89a35a8c74 grail-ui-access
+```
+
+## Display assumptions
+
+- Use the current render target's pixel dimensions. Recompute the layout scale
+  and rebuild text masks when the backing scale or text preference changes.
+  A compositor can resample a fractional-scale buffer. Its scale is not a
+  measurement of the monitor's physical DPI.
+- Treat RGBA masks as untagged data. The host must choose the render target,
+  transfer function, blending and display profile. Neither an HDR surface nor
+  a wide-gamut monitor automatically makes a color Display P3.
+- Backdrop blur, native gestures, decoration and momentum conventions depend
+  on the OS and compositor. Use an opaque surface and keyboard alternatives
+  when they are unavailable. An in-app blur can only sample the app's layers.
+- Linux checks do not verify Core Text, DirectWrite, Metal or D3D12. Validate
+  font selection, text coverage, input and pacing separately on each target.
 
 ## Engineering direction
 

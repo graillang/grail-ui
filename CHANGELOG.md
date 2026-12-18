@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refresh the core, text and accessibility installation pins and document display assumptions.
+
 - `grail-ui-text` 0.9.0 adds `color_line` for short LTR labels, combining a trusted emoji fallback with outline text and returning matching cluster metrics and straight-alpha RGBA.
 
 - `grail-ui-text` 0.8.0 adds optional FriBidi visual runs and HarfBuzz mixed-direction line rendering with logical UTF-8 cluster ranges. Existing LTR APIs are unchanged.
