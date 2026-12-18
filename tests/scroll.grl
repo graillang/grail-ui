@@ -1,0 +1,35 @@
+use ui_scroll;
+
+@no_alloc fn ranges() {
+    v := ui_scroll::View { extent: 1250.0, visible: 250.0, offset: 50.0 };
+    assert(ui_scroll::reveal(v, 50.0, 300.0) == 50.0);
+    assert(ui_scroll::reveal(v, 10.25, 125.75) == 10.25);
+    assert(ui_scroll::reveal(v, 96.0, 301.75) == 51.75);
+    assert(ui_scroll::reveal(v, 100.0, 400.0) == 100.0);
+    assert(ui_scroll::reveal(v, 1200.0, 1260.0) == 1000.0);
+    assert(ui_scroll::reveal(v, -6.0, 80.0) == 0.0);
+    assert(ui_scroll::thumb(v, 0.0, 0.0).is_none());
+    assert(ui_scroll::thumb(v, 30.0, 36.0).is_none());
+    assert(ui_scroll::thumb(v, 200.0, -1.0).is_none());
+    empty := ui_scroll::View { extent: 20.0, visible: 24.0, offset: 1.0 };
+    assert(ui_scroll::thumb(empty, 100.0, 24.0).is_none());
+    assert(ui_scroll::reveal(empty, 0.0, 0.0) == 0.0);
+    t := ui_scroll::thumb(v, 100.0, 36.0).expect("min thumb");
+    assert(t.length == 36.0);
+    assert(ui_scroll::grab(t, t.start) == 0.0);
+    assert(ui_scroll::grab(t, t.start + t.length) == 18.0);
+    assert(ui_scroll::drag(t, ui_scroll::grab(t, 50.0), 50.0) == 500.0);
+    for i in 1001 {
+        offset := i.f64();
+        axis := ui_scroll::View { extent: 1250.0, visible: 250.0, offset };
+        d := ui_scroll::thumb(axis, 400.0, 24.0).expect("thumb");
+        assert(d.length == 80.0);
+        pointer := d.start + 7.25;
+        grip := ui_scroll::grab(d, pointer);
+        assert((ui_scroll::drag(d, grip, pointer) - offset).abs() < 1e-9);
+        assert(ui_scroll::drag(d, grip, -15.0) == 0.0);
+        assert(ui_scroll::drag(d, grip, 422.0) == 1000.0);
+    }
+}
+
+fn main() { ranges(); }

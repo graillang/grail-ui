@@ -41,6 +41,20 @@ coverage from zero to the full width for a progress or level bar.
 
 ### Geometry
 
+`ui_scroll` handles the continuous axis behind lists and variable-height
+card grids. Use rows or logical pixels consistently for `View { extent,
+visible, offset }`. `reveal` brings a selected interval into view. Give
+`thumb(view, track_length, minimum)` the size of the painted track; `None`
+means there is no usable travel. On a press in the host's wider hit strip,
+store `grab(thumb, local_pointer)` once. Use `drag(thumb, grab_offset,
+local_pointer)` immediately and on motion until release. A press outside
+the thumb jumps to that position. Round only the final offset for a
+row-snapped list. Keep easing, focus, clipping and capture in the host.
+
+This split follows the interaction in Abundance's crafting grid: the
+renderer can keep fractional positions, its own materials, text and input
+loop. No game assets, scene state or GPU/window library are required.
+
 `ui_geometry::pixel(edge, scale)` snaps a logical coordinate to a physical
 pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
 so adjacent rectangles meet. For a single-pixel divider, use the snapped
@@ -91,7 +105,7 @@ The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 161f2bbeac4f68ed96cb80e1289006b54735a41c grail-ui
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 9598e889801837afd168b48769a52d90f29f3fa2 grail-ui
 ```
 
 ## Optional text package

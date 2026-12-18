@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ui_scroll` reveals variable-size selections and resolves proportional
+  scrollbar thumbs, track presses and captured drags in a continuous axis.
+
 - `grail-ui-text` 0.13.0 maps mixed-direction rows into editable logical
   ranges with visual hit testing and caret placement.
 
