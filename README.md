@@ -58,7 +58,7 @@ The package entry is the headless contract test, not an application. From a
 consumer, pin a revision and commit both manifest and lock:
 
 ```sh
-grail add --git https://github.com/sashaduke/grail-ui.git --rev 9902b7454698c50aac4c79e39fc31155d4e13f3d grail-ui
+grail add --git https://github.com/sashaduke/grail-ui.git --rev 07ce60b261f185e8c02467fc8f29929494810d65 grail-ui
 ```
 
 ## Optional text package
