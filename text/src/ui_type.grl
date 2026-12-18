@@ -405,7 +405,7 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
         defer hb_font_destroy(f);
         for i in labels.len() {
             if let Some(run) = shape(f, labels[i].bytes(), style.tabular, 1024) {
-                receive(i, draw_run(f, CPtr::null(), run, false));
+                receive(i, draw_run(f, CPtr::null(), &run, false));
             } else {
                 receive(i, None);
             }
@@ -420,16 +420,17 @@ fn raster_inner(font: &[u8], fallback: &[u8], text: &[u8], style: Style, boxes: 
         mut other := CPtr::null();
         run := resolve(f, fallback, &mut other, text, style, 1024);
         defer hb_font_destroy(other);
-        draw_run(f, other, run?, boxes)
+        draw_run(f, other, &(run?), boxes)
     }
 }
 
 unsafe fn draw_run(
     font: CPtr,
     other: CPtr,
-    run: Shaped,
+    run: &Shaped,
     boxes: bool,
-    keep_blank: bool = false
+    keep_blank: bool = false,
+    primary_only: bool = false
 ) -> Run? {
     infos := &run.infos;
     positions := &run.positions;
@@ -453,6 +454,9 @@ unsafe fn draw_run(
             }
             if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
                 return None;
+            }
+            if primary_only && run.alternate[i] != 0 {
+                continue;
             }
             hb_raster_draw_set_transform(
                 draw,
@@ -797,7 +801,7 @@ pub fn visual_line(
         if !ok {
             return None;
         }
-        image := draw_run(f, other, glyphs, true, true)?;
+        image := draw_run(f, other, &glyphs, true, true)?;
         Some(VisualLine { clusters, advance: image.advance, image })
     }
 }
@@ -854,4 +858,199 @@ unsafe fn compose(
         }
     }
     x <= 8192.0
+}
+
+// Straight RGBA, including the supplied 0xRRGGBB outline ink. Do not tint.
+pub struct ColorLine {
+    pub line: Line,
+    pub image: Run
+}
+
+@c struct GlyphBox {
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32
+}
+extern "C" lib "harfbuzz" fn hb_font_get_glyph_extents(f: CPtr, g: u32, e: &mut GlyphBox) -> i32;
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_create_or_fail() -> CPtr;
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_destroy(p: CPtr);
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_set_extents(p: CPtr, e: CPtr);
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_set_transform(
+    p: CPtr,
+    xx: f32,
+    xy: f32,
+    yx: f32,
+    yy: f32,
+    x: f32,
+    y: f32
+);
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_glyph_or_fail(p: CPtr, f: CPtr, g: u32) -> i32;
+extern "C" lib "harfbuzz-raster" fn hb_raster_paint_render(p: CPtr) -> CPtr;
+
+// One short LTR label. Use normal outline rendering when no color fallback
+// is needed or this build cannot paint the requested glyphs.
+pub fn color_line(font: &[u8], emoji: &[u8], text: &[u8], style: Style, rgb: u32) -> ColorLine? {
+    if text.len() > 256 || emoji.len() == 0 {
+        return None;
+    }
+    for b in text {
+        if b == 10 || b == 13 {
+            return None;
+        }
+    }
+    unsafe {
+        f := open_font(font, style)?;
+        defer hb_font_destroy(f);
+        mut other := CPtr::null();
+        result := resolve(f, emoji, &mut other, text, style, 256);
+        defer hb_font_destroy(other);
+        run := result?;
+        if run.alternate.len() == 0 {
+            return None;
+        }
+        line := metrics(&run, 0, text.len())?;
+        outline := draw_run(f, other, &run, false, true, true)?;
+        image := paint(other, &run, &outline, rgb)?;
+        Some(ColorLine { line, image })
+    }
+}
+
+unsafe fn paint(f: CPtr, run: &Shaped, outline: &Run, rgb: u32) -> Run? {
+    // HarfBuzz auto-sizes to the first glyph only. Bound their union in
+    // 26.6 units before allocating a single shared color canvas.
+    mut left := outline.left * 64;
+    mut bottom := (outline.top - outline.h) * 64;
+    mut right := (outline.left + outline.w) * 64;
+    mut top := outline.top * 64;
+    mut pen: i64 = 0;
+    mut count: u64 = 0;
+    for i in run.infos.len() {
+        pos := &run.positions[i];
+        if run.alternate[i] != 0 {
+            mut e: GlyphBox;
+            if unsafe {
+                hb_font_get_glyph_extents(f, run.infos[i].glyph, &mut e)
+            }
+            == 0 {
+                return None;
+            }
+            if e.w <= 0 || e.h >= 0 {
+                return None;
+            }
+            x := pen + pos.x.i64() + e.x.i64();
+            y := pos.y.i64() + e.y.i64();
+            left = left.min(x);
+            right = right.max(x + e.w.i64());
+            top = top.max(y);
+            bottom = bottom.min(y + e.h.i64());
+            count += 1;
+        }
+        pen += pos.dx.i64();
+    }
+    if count == 0
+        || count > 64
+        || left < -8192 * 64
+        || right > 8192 * 64
+        || bottom < -512 * 64
+        || top > 512 * 64 {
+        return None;
+    }
+    left = left >> 6;
+    bottom = bottom >> 6;
+    w := ((right + 63) >> 6) - left;
+    h := ((top + 63) >> 6) - bottom;
+    if w <= 0 || h <= 0 || w > 4096 || h > 512 || w * h > 524288 {
+        return None;
+    }
+    bounds := Extents { x: left.i32(), y: bottom.i32(), w: w.u32(), h: h.u32(), stride: 0 };
+    unsafe {
+        p := hb_raster_paint_create_or_fail();
+        if p.is_null() {
+            return None;
+        }
+        defer hb_raster_paint_destroy(p);
+        hb_raster_paint_set_extents(p, bounds.cptr());
+        pen = 0;
+        unit: f32 = 0.015625;
+        for i in run.infos.len() {
+            pos := &run.positions[i];
+            if run.alternate[i] != 0 {
+                hb_raster_paint_set_transform(
+                    p,
+                    unit,
+                    0.0,
+                    0.0,
+                    unit,
+                    (pen + pos.x.i64()).f32() * unit,
+                    pos.y.f32() * unit
+                );
+                if hb_raster_paint_glyph_or_fail(p, f, run.infos[i].glyph) == 0 {
+                    return None;
+                }
+            }
+            pen += pos.dx.i64();
+        }
+        img := hb_raster_paint_render(p);
+        if img.is_null() {
+            return None;
+        }
+        defer hb_raster_image_destroy(img);
+        mut e: Extents;
+        hb_raster_image_get_extents(img, &mut e);
+        stride := e.stride.u64();
+        if e.x != bounds.x
+            || e.y != bounds.y
+            || e.w != bounds.w
+            || e.h != bounds.h
+            || stride < 4 * w.u64()
+            || stride * h.u64() > 2097152 {
+            return None;
+        }
+        buf := hb_raster_image_get_buffer(img);
+        if buf.is_null() {
+            return None;
+        }
+        // Bottom-up premultiplied BGRA to top-down straight RGBA.
+        data := buf.to_vec<u8>(stride * h.u64());
+        mut rgba := u8[]::with_capacity(4 * w.u64() * h.u64());
+        mut ink := false;
+        for y in h.u64() {
+            for x in w.u64() {
+                i := (h.u64() - 1 - y) * stride + x * 4;
+                a := data[i + 3].u64();
+                ink = ink || a > 0;
+                dx := left + x.i64() - outline.left;
+                dy := outline.top - (bottom + h) + y.i64();
+                mut bg: u64 = 0;
+                if dx >= 0 && dy >= 0 && dx < outline.w && dy < outline.h {
+                    bg = outline.rgba[((dy * outline.w + dx) * 4 + 3).u64()].u64();
+                }
+                // Emoji over outline. RGB from the paint buffer already includes alpha.
+                rest := bg * (255 - a);
+                alpha := 255 * a + rest;
+                for k in 3 {
+                    fg := data[i + 2 - k].u64();
+                    channel := (rgb.u64() >> (16 - 8 * k)) & 255;
+                    value := (fg * 65025 + channel * rest + alpha / 2) / alpha.max(1);
+                    rgba.push(value.min(255).u8());
+                }
+                rgba.push(((alpha + 127) / 255).u8());
+            }
+        }
+        if !ink {
+            return None;
+        }
+        Some(
+            Run {
+                rgba,
+                w,
+                h,
+                left,
+                top: bottom + h,
+                advance: outline.advance,
+                glyphs: run.infos.len(),
+            }
+        )
+    }
 }

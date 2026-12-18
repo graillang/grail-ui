@@ -26,6 +26,29 @@ fn main() {
     } else { host::read_file("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf") };
     assert(font.len() > 0);
     regular := ui_type::Style { px: 13.0, weight: 400.0, tabular: false };
+    color_path := host::env("NOTO_EMOJI_TTF");
+    if color_path.len() != 0 {
+        emoji := host::read_file(&color_path);
+        sample := "A 🦉 👩🏽‍💻 Z".bytes();
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            style := ui_type::Style { px: 15.0 * scale, weight: 400.0, tabular: false };
+            row := ui_type::color_line(&font, &emoji, sample, style, 0xffffff).expect("emoji");
+            lines := ui_type::layout_with_fallback(&font, &emoji, sample, style, 780.0);
+            assert(lines.len() == 1 && row.image.advance == lines[0].advance);
+            assert(row.line.clusters.len() == lines[0].clusters.len());
+            for i in row.line.clusters.len() {
+                c := row.line.clusters[i];
+                d := lines[0].clusters[i];
+                assert(c.start == d.start && c.end == d.end && c.x == d.x && c.advance == d.advance);
+            }
+            mut color := false;
+            for i in row.image.rgba.len() / 4 {
+                b := 4 * i;
+                if row.image.rgba[b+3] > 0 && row.image.rgba[b] != row.image.rgba[b+2] { color = true; }
+            }
+            assert(color);
+        }
+    }
     if host::env("TEST_FRIBIDI") == "1" {
         // The second line still belongs to the RTL paragraph. Numbers stay
         // LTR, but every range indexes the original logical bytes.
