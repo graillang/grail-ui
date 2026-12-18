@@ -2,17 +2,24 @@ module ui_edit;
 use ui_type;
 use strings;
 
+struct Revision { bytes: u8[], fixed: u64, head: u64, first: u64 }
+
 // Selection offsets always refer to committed bytes, even during composition.
 pub struct Editor {
     bytes: u8[],
     preview: u8[],
     fixed: u64,
     head: u64,
-    multiline: bool
+    multiline: bool,
+    // A hint only: the host clamps the visible row after reflow.
+    pub first: u64 = 0,
+    tracking: bool = false,
+    past: Revision[] = [],
+    future: Revision[] = []
 }
 
 pub fn empty() -> Editor {
-    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0, multiline: false }
+    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0, multiline: false, .. }
 }
 
 pub fn multiline() -> Editor {
@@ -83,8 +90,44 @@ impl Editor {
         self.preview = u8[];
     }
 
-    fn replace(&mut self, bytes: &[u8]) {
-        self.bytes = self.splice(bytes);
+    // Opt in after loading the document. Changing the baseline drops both stacks.
+    pub fn history(&mut self, enabled: bool) {
+        self.tracking = enabled;
+        self.past.clear();
+        self.future.clear();
+    }
+
+    fn swap(&mut self, revision: Revision) -> Revision {
+        old := Revision { bytes: (&mut self.bytes).replace(revision.bytes), fixed: self.fixed, head: self.head, first: self.first };
+        self.first = revision.first;
+        self.fixed = revision.fixed;
+        self.head = revision.head;
+        old
+    }
+
+    pub fn undo(&mut self) -> bool {
+        if self.preview.len() > 0 { return false; }
+        old := self.past.pop() ?? return false;
+        current := self.swap(old);
+        self.future.push(current);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        if self.preview.len() > 0 { return false; }
+        next := self.future.pop() ?? return false;
+        current := self.swap(next);
+        self.past.push(current);
+        true
+    }
+
+    fn replace(&mut self, bytes: &[u8], fixed: u64, head: u64) {
+        next := self.splice(bytes);
+        if self.tracking {
+            self.future.clear();
+            if self.past.len() == 32 { self.past.remove(0); }
+            self.past.push(Revision { bytes: (&mut self.bytes).replace(next), fixed, head, first: self.first });
+        } else { self.bytes = next; }
         self.head = ui_type::edit_stop(self.text(), self.fixed.min(self.head) + bytes.len());
         self.fixed = self.head;
         self.cancel();
@@ -95,7 +138,7 @@ impl Editor {
         if bytes.len() == 0 || !self.accepts(bytes) {
             return false;
         }
-        self.replace(bytes);
+        self.replace(bytes, self.fixed, self.head);
         true
     }
 
@@ -172,6 +215,8 @@ impl Editor {
         if self.preview.len() > 0 {
             return;
         }
+        fixed := self.fixed;
+        head := self.head;
         if self.head == self.fixed {
             if let Some(c) = adjacent(self.text(), lines, self.head, forward) {
                 self.fixed = c.start;
@@ -180,7 +225,7 @@ impl Editor {
                 return;
             }
         }
-        self.replace("");
+        self.replace("", fixed, head);
     }
 }
 

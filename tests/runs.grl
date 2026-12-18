@@ -222,14 +222,32 @@ fn main() {
     assert(e.display() == "AñB" && !e.insert(&malformed));
     e.cancel();
     assert(e.text() == "Ae\u{301}B" && e.anchor() == 4 && e.caret() == 1);
+    e.history(true);
+    e.first = 2;
+    assert(e.insert("ñ"));
+    e.first = 1;
+    assert(e.undo() && e.first == 2);
+    assert(e.text() == "Ae\u{301}B" && e.anchor() == 4 && e.caret() == 1);
+    assert(e.mark("x") && !e.redo());
+    e.cancel();
+    assert(!e.insert(&malformed) && e.redo() && e.first == 1 && e.text() == "AñB");
+    assert(e.undo());
     e.step(&stops, true, false);
     e.delete(&stops, false);
-    assert(e.text() == "AB" && e.caret() == 1);
+    assert(!e.redo() && e.text() == "AB" && e.caret() == 1);
+    assert(e.undo() && e.anchor() == 4 && e.caret() == 4 && e.redo());
     e.select_all();
     assert(e.mark("q") && e.insert("é"));
     assert(e.text() == "é" && e.marked().len() == 0 && e.caret() == 2);
     assert(!e.insert("\n"));
     mut m := ui_edit::multiline();
+    m.history(true);
+    for _ in 40 { assert(m.insert("a")); }
+    for _ in 32 { assert(m.undo()); }
+    assert(!m.undo() && m.text().len() == 8);
+    m.history(false);
+    assert(!m.redo());
+    m.select_all();
     assert(m.insert("1\r\n2\n"));
     three := ui_type::layout(&font, m.text(), regular, 100.0);
     m.vertical(&three, false, false);
