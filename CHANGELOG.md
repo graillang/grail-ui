@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `ui_segments::spaced_cell` and `spaced_hit` divide rows with explicit
+  gutters. Pointer lookup, including the existing `hit`, is constant time.
+
 - `grail-ui` 0.2.0 adds allocation-free control states and hit regions,
   antialiased surface meshes, sliders and meter geometry. The core remains
   independent of the window system.

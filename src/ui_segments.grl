@@ -6,34 +6,50 @@ use ui_geometry;
     pub count: u64
 }
 
-// Give spare pixels to the first cells. Below one pixel per option the
-// whole control is unavailable, not a set of invisible click targets.
-@no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
+// Spare pixels go to the first cells. Below one pixel per cell the
+// entire row is unavailable, not a set of invisible click targets.
+@copy struct Layout { base: i64, extra: i64, step: i64 }
+@no_alloc fn layout(strip: Strip, gap: i64) -> Layout? {
     r := strip.bounds;
-    if index >= strip.count || r.h <= 0 || r.w <= 0 || strip.count > r.w.u64() {
-        return None;
-    }
-    base := r.w / strip.count.i64();
-    extra := r.w % strip.count.i64();
+    if strip.count == 0 || r.h <= 0 || r.w <= 0 || gap < 0 || strip.count > r.w.u64() { return None; }
+    if strip.count == 1 { return Some(Layout { base: r.w, extra: 0, step: r.w }); }
+    n := strip.count.i64();
+    if gap > (r.w - n) / (n - 1) { return None; }
+    room := r.w - (n - 1) * gap;
+    base := room / n;
+    Some(Layout { base, extra: room % n, step: base + gap })
+}
+
+@no_alloc pub fn spaced_cell(strip: Strip, gap: i64, index: u64) -> ui_geometry::Rect? {
+    if index >= strip.count { return None; }
+    p := layout(strip, gap)?;
+    r := strip.bounds;
     i := index.i64();
     Some(ui_geometry::Rect {
-        x: r.x + i * base + i.min(extra), y: r.y,
-        w: if i < extra { base + 1 } else { base }, h: r.h
+        x: r.x + i * p.step + i.min(p.extra), y: r.y,
+        w: if i < p.extra { p.base + 1 } else { p.base }, h: r.h
     })
 }
 
+// Invert the two runs of widths without scanning the row. The gutters
+// are not part of either target, including at the last wider cell.
+@no_alloc pub fn spaced_hit(strip: Strip, gap: i64, x: i64, y: i64) -> u64? {
+    p := layout(strip, gap)?;
+    if !ui_geometry::contains(strip.bounds, x, y) { return None; }
+    d := x - strip.bounds.x;
+    wide := p.step * p.extra + p.extra;
+    if d < wide {
+        if d % (p.step + 1) > p.base { return None; }
+        return Some((d / (p.step + 1)).u64());
+    }
+    if (d - wide) % p.step >= p.base { return None; }
+    Some((p.extra + (d - wide) / p.step).u64())
+}
+
+@no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
+    spaced_cell(strip, 0, index)
+}
+
 @no_alloc pub fn hit(strip: Strip, x: i64, y: i64) -> u64? {
-    if !ui_geometry::contains(strip.bounds, x, y) {
-        return None;
-    }
-    for i in strip.count {
-        if let Some(r) = cell(strip, i) {
-            if ui_geometry::contains(r, x, y) {
-                return Some(i);
-            }
-        } else {
-            return None;
-        }
-    }
-    None
+    spaced_hit(strip, 0, x, y)
 }

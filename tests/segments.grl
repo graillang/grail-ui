@@ -1,7 +1,41 @@
 use ui_geometry;
 use ui_segments;
 
+@no_alloc fn gutters() {
+    for w in 45 {
+        for count in 8 {
+            s := ui_segments::Strip { bounds: ui_geometry::Rect { x: -11, y: 8, w: w.i64(), h: 6 }, count };
+            gaps: [4]u64 = [0, 1, 3, 24];
+            for gap in gaps {
+                mut edge: i64 = -11;
+                fits := count > 0 && w >= count + gap * (count - 1);
+                for i in count {
+                    if let Some(r) = ui_segments::spaced_cell(s, gap.i64(), i) {
+                        assert(fits && r.x == edge && r.w > 0);
+                        edge = r.x + r.w + gap.i64();
+                    } else { assert(!fits); }
+                }
+                if fits { assert(edge - gap.i64() == s.bounds.x + s.bounds.w); }
+                for px in w + 2 {
+                    x := px.i64() - 12;
+                    mut expected := count;
+                    for i in count {
+                        if let Some(r) = ui_segments::spaced_cell(s, gap.i64(), i) {
+                            if ui_geometry::contains(r, x, 13) { expected = i; }
+                        }
+                    }
+                    if let Some(i) = ui_segments::spaced_hit(s, gap.i64(), x, 13) {
+                        assert(i < count && i == expected);
+                    } else { assert(expected == count); }
+                }
+            }
+            assert(ui_segments::spaced_cell(s, -1, 0).is_none());
+        }
+    }
+}
+
 fn main() {
+    gutters();
     for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
         for width in [0.0, 0.4, 0.8, 1.0, 1.5, 2.4, 3.4] {
             p := ui_geometry::stroke(width, scale);

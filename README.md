@@ -55,6 +55,12 @@ there is no hole). This is a one-dimensional box filter across the stroke,
 not a join, cap or rasterizer.
 
 `ui_geometry::Rect` and `ui_segments::Strip` describe a single row of choices.
+For separated cells, `spaced_cell(strip, gap, index)` reserves an integer
+`gap` **between** targets, not at the outer edges. `spaced_hit(strip, gap,
+x, y)` returns `None` in a gutter. Both reject a negative gap or an entire
+row that would need invisible targets. They take constant time, including
+for a hit in the last cell. Zero gap gives the contiguous form below.
+
 Draw each `ui_segments::cell(strip, index)` with the host painter. On pointer
 press, pass the same strip and local coordinates to `ui_segments::hit`. Both
 return `None` for unavailable targets. Selection, labels and callbacks stay in
