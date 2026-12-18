@@ -26,6 +26,13 @@ fn main() {
     } else { host::read_file("/usr/share/fonts/Adwaita/AdwaitaSans-Regular.ttf") };
     assert(font.len() > 0);
     regular := ui_type::Style { px: 13.0, weight: 400.0, tabular: false };
+    base := ui_type::raster_with_fallback(&font, b"", b"H", regular).expect("base");
+    for phase in 4 {
+        mark := ui_type::raster_with_fallback(&font, b"", b"H", regular, phase).expect("phase");
+        assert(mark.advance == base.advance && mark.top == base.top && mark.h == base.h);
+        assert((mark.rgba[..] == base.rgba[..]) == (phase == 0));
+    }
+    assert(ui_type::raster_with_fallback(&font, b"", b"H", regular, 4).is_none());
     color_path := host::env("NOTO_EMOJI_TTF");
     if color_path.len() != 0 {
         emoji := host::read_file(&color_path);

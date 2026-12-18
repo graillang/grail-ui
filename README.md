@@ -105,6 +105,15 @@ Very wide requests are capped to leave room for overhang and a two-em mask;
 actual ink bounds are checked by raster. Invalid inputs, unsupported cluster
 order or an indivisible cluster exceeding slice limits return `[]`.
 
+## Fractional outlines
+
+`raster_with_fallback(font, fallback, bytes, style, phase)` accepts a final
+optional integer from 0 (default) to 3. It shifts the outline right by
+`phase / 4` physical pixels without changing the advance. Other values
+return `None`. For a nonnegative physical x, round `4*x` to an integer q,
+include `q % 4` in the cache key, then place the mask at `q / 4 + run.left`
+using integer division. Do not shift the texture a second time.
+
 ## Optional bidirectional runs (Linux and Windows)
 
 `ui_bidi::resolve(text, breaks) -> Paragraph?` maps logical UTF-8 bytes to
@@ -209,6 +218,8 @@ also test Japanese fallback, wrapping and caret positions. No font is
 distributed with the package.
 
 ## Changelog
+
+- 0.12.0: Quarter-pixel horizontal phases for outline masks.
 
 - 0.11.1: Load optional FriBidi on Windows without importing `dl.dll`.
 
