@@ -43,6 +43,29 @@ and glyphs, 1–256 px/em, weight 1–1000, advance up to 8192 px and copied
 mask up to 8192 bytes/row, 1024 rows and 2 MiB. These checks do not bound
 HarfBuzz internal allocations or sandbox font parsing.
 
+## Optional color fallback for labels
+
+`ui_type::color_line(font, emoji, text, style, rgb) -> ColorLine?` uses a
+trusted outline primary and a trusted color fallback (face zero). Pass
+`rgb` as `0xRRGGBB`. The result's `line` has the same logical byte clusters
+and advances as an unwrapped `layout_with_fallback` using these fonts.
+Upload `image` as **straight RGBA** and draw at `(pen + left, baseline - top)`
+with straight-alpha blending, no tint or additional premultiplication.
+Cache by both fonts, text, style and ink color.
+
+Only missing primary clusters switch faces. Symbols already covered by the
+primary may stay monochrome even with an emoji variation selector. Use the
+normal outline path on `None` (no color fallback selected, missing glyphs,
+unsupported paint or invalid input). Tested on Linux with Noto Color Emoji
+(CBDT/CBLC) and HarfBuzz raster 15.2 with PNG support. No font is bundled.
+
+Set `NOTO_EMOJI_TTF` to a local Noto Color Emoji font when running `grail test`
+to check the paint output and cluster metrics at four scales.
+
+Use one short LTR segment, not mixed-direction text. Limits: 256 UTF-8
+bytes and glyphs, 64 fallback glyphs, output up to 4096 × 512 pixels and
+524288 pixels total. The fallback layer paints over the outline layer.
+
 ## Transcript fragments
 
 `ui_type::layout(font_bytes, text_bytes, style, width) -> Line[]` measures
