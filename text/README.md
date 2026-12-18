@@ -178,6 +178,13 @@ byte offsets; `e.selected()` borrows the ordered selection for copying.
   nearest horizontal position on the next or previous visual line. Supply
   the layout of the complete committed text. The host owns input and clipboard APIs.
 
+- After loading a document, call `e.history(true)` to start a fresh undo
+  history. It is off by default. Each insert or deletion is one edit. Up
+  to 32 previous texts and selections are kept in memory. `e.undo()` and
+  `e.redo()` return false on an empty stack or during preedit. Set `e.first`
+  to the first visible row if it should follow undo; clamp it after reflow.
+  A new edit clears redo. `e.history(false)` drops both stacks.
+
 Run `grail check` and `grail test` here. Set `ADWAITA_SANS_TTF` to the path
 of the variable AdwaitaSans-Regular.ttf if not installed under
 `/usr/share/fonts/Adwaita/`. Set `NOTO_SANS_CJK_TTC` to `NotoSansCJK-Regular.ttc` to
@@ -186,6 +193,7 @@ distributed with the package.
 
 ## Changelog
 
+- 0.10.0: Opt into bounded undo and redo for text, selection and viewport.
 - 0.7.0: Use the same optional fallback face in LTR layout and rasterization.
 - 0.6.0: Opt into scale-independent optical sizing with `Style.optical_pt`.
 - 0.4.0: Add multiline editing, hard-break navigation and vertical movement.

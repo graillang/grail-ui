@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.10.0 adds opt-in, bounded undo and redo, including selection direction and scroll position.
+
 - Add `ui_split` for resizable panes with shared keyboard and pointer bounds.
 
 - Refresh the core, text and accessibility installation pins and document display assumptions.
