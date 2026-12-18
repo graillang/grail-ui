@@ -1,0 +1,15 @@
+use ui_split;
+
+fn main() {
+    assert(ui_split::arrange(59, 40, 20, 50, 30).is_none());
+    for span in [60.i64(), 64, 128] {
+        d := ui_split::arrange(span, 40, 20, 50, 30).expect("fits");
+        assert(d.edge == (span - 30).max(40));
+        assert(ui_split::grab(d, d.edge - 6, 6) == Some(-6));
+        assert(ui_split::grab(d, d.edge + 6, 6).is_none());
+        offset := ui_split::grab(d, d.edge + 5, 6).expect("inside");
+        assert(ui_split::move_to(d, d.edge + 5 - offset) == d.edge);
+        assert(ui_split::move_to(d, -10) == (span - 50).max(40));
+        assert(ui_split::move_to(d, 1000) == span - 20);
+    }
+}

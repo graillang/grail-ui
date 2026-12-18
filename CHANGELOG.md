@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `ui_split` for resizable panes with shared keyboard and pointer bounds.
+
 - Refresh the core, text and accessibility installation pins and document display assumptions.
 
 - `grail-ui-text` 0.9.0 adds `color_line` for short LTR labels, combining a trusted emoji fallback with outline text and returning matching cluster metrics and straight-alpha RGBA.

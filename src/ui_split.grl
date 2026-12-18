@@ -1,0 +1,27 @@
+module ui_split;
+
+// One logical axis. Position and pointer coordinates are relative to its start.
+@copy pub struct Divider {
+    pub edge: i64,
+    low: i64,
+    high: i64
+}
+
+// The trailing pane has a preferred size. If both panes cannot fit,
+// the host chooses which one to show instead of painting a divider.
+@no_alloc pub fn arrange(span: i64, leading_min: i64, trailing_min: i64, trailing_max: i64, preferred: i64) -> Divider? {
+    if leading_min < 1 || trailing_min < 1 || trailing_max < trailing_min || span < leading_min || span - leading_min < trailing_min { return None; }
+    low := (span - trailing_max).max(leading_min);
+    high := span - trailing_min;
+    Some(Divider { edge: span - preferred.clamp(trailing_min, span-low), low, high })
+}
+
+// Capture once on press; subtract the returned offset on every motion.
+@no_alloc pub fn grab(d: Divider, pointer: i64, radius: i64) -> i64? {
+    if radius <= 0 || pointer < d.edge-radius || pointer >= d.edge+radius { return None; }
+    Some(pointer-d.edge)
+}
+
+@no_alloc pub fn move_to(d: Divider, target: i64) -> i64 {
+    target.clamp(d.low, d.high)
+}

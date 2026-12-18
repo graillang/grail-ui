@@ -33,6 +33,14 @@ press, pass the same strip and local coordinates to `ui_segments::hit`. Both
 return `None` for unavailable targets. Selection, labels and callbacks stay in
 the host. Mothership's preset source switch is the first consumer.
 
+`ui_split::arrange(span, leading_min, trailing_min, trailing_max, preferred)`
+places a divider along either axis. The preference sizes the trailing pane;
+`None` means both panes cannot fit. Paint at `divider.edge` and call
+`ui_split::grab(divider, pointer, radius)` at press time. For drag motion,
+use `ui_split::move_to(divider, pointer - offset)` with the original grab
+offset. For keyboard input, pass `divider.edge + delta` instead. Coordinates
+are relative to the start of the span.
+
 `ui_rows::reveal(bounds, height, count, first, focus)` keeps the selected
 row on screen and returns a half-open visible range. Pass that same view to
 `ui_rows::row` and `ui_rows::hit` so the incomplete bottom row is neither
