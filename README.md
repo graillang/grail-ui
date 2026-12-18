@@ -51,7 +51,14 @@ trusted outline primary and a trusted color fallback (face zero). Pass
 and advances as an unwrapped `layout_with_fallback` using these fonts.
 Upload `image` as **straight RGBA** and draw at `(pen + left, baseline - top)`
 with straight-alpha blending, no tint or additional premultiplication.
-Cache by both fonts, text, style and ink color.
+Cache by font set, text, style and ink color.
+
+For wrapped text with a second outline face, pass the color font as the
+last argument of `layout_with_fallback(font, fallback, text, style, width, emoji)`.
+Paint each line with `line.color` set via
+`color_line(font, emoji, text[line.start..line.end], style, rgb, fallback)`.
+Use `raster_with_fallback` otherwise. If color painting fails, remeasure
+without the color font. The two outline faces take precedence over color.
 
 Only missing primary clusters switch faces. Symbols already covered by the
 primary may stay monochrome even with an emoji variation selector. Use the
@@ -62,8 +69,8 @@ unsupported paint or invalid input). Tested on Linux with Noto Color Emoji
 Set `NOTO_EMOJI_TTF` to a local Noto Color Emoji font when running `grail test`
 to check the paint output and cluster metrics at four scales.
 
-Use one short LTR segment, not mixed-direction text. Limits: 256 UTF-8
-bytes and glyphs, 64 fallback glyphs, output up to 4096 × 512 pixels and
+Use one short LTR segment, not mixed-direction text. Limits: 1024 UTF-8
+bytes and glyphs, 64 color glyphs, output up to 4096 × 512 pixels and
 524288 pixels total. The fallback layer paints over the outline layer.
 
 ## Transcript fragments
@@ -193,6 +200,7 @@ distributed with the package.
 
 ## Changelog
 
+- 0.11.0: Wrap LTR lines using both outline and bitmap color fallback.
 - 0.10.0: Opt into bounded undo and redo for text, selection and viewport.
 - 0.7.0: Use the same optional fallback face in LTR layout and rasterization.
 - 0.6.0: Opt into scale-independent optical sizing with `Style.optical_pt`.

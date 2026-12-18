@@ -4,9 +4,9 @@
   "packages": [
     {
       "name": "grail-ui-text",
-      "version": "0.10.0",
+      "version": "0.11.0",
       "source": "root",
-      "manifest": "f1770c3fe7b1e070665933bcc3a7a68cd94bf2b5b781cb067e3676fae9ad7bb4",
+      "manifest": "e5a9c20aac98ee29ac66b10862f030614c63692eaff70d6677ba07bf5a9d7114",
       "dependencies": []
     }
   ]
