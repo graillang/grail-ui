@@ -1,9 +1,30 @@
 module ui_bidi;
 use strings;
 
-extern "C" lib "dl" fn dlopen(path: CStr, mode: i32) -> CPtr;
-extern "C" lib "dl" fn dlsym(lib: CPtr, symbol: CStr) -> CMutPtr;
-extern "C" lib "dl" fn dlclose(lib: CPtr) -> i32;
+@if target.os == .windows {
+    extern "C" lib "kernel32" fn LoadLibraryExA(path: CStr, file: CPtr, flags: u32) -> CPtr;
+    extern "C" lib "kernel32" fn GetProcAddress(lib: CPtr, name: CStr) -> CMutPtr;
+    extern "C" lib "kernel32" fn FreeLibrary(lib: CPtr) -> i32;
+
+    fn open_library() -> CPtr {
+        // LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32.
+        unsafe { LoadLibraryExA("libfribidi-0.dll\0".cstr(), CPtr::null(), 0xa00) }
+    }
+    fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { GetProcAddress(lib, name) } }
+    fn close_library(lib: CPtr) { unsafe { FreeLibrary(lib); } }
+}
+
+@if target.os != .windows {
+    extern "C" lib "dl" fn dlopen(path: CStr, mode: i32) -> CPtr;
+    extern "C" lib "dl" fn dlsym(lib: CPtr, symbol: CStr) -> CMutPtr;
+    extern "C" lib "dl" fn dlclose(lib: CPtr) -> i32;
+
+    fn open_library() -> CPtr {
+        unsafe { dlopen("libfribidi.so.0\0".cstr(), 2) }
+    }
+    fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { dlsym(lib, name) } }
+    fn close_library(lib: CPtr) { unsafe { dlclose(lib); } }
+}
 
 // A logical UTF-8 span. Odd embedding levels shape right to left.
 @copy pub struct Run {
@@ -17,7 +38,7 @@ pub struct Paragraph {
     pub lines: Run[][]
 }
 
-// Linux little-endian. FriBidi's Char, CharType, BracketType, ParType
+// Little-endian. FriBidi's Char, CharType, BracketType, ParType
 // and StrIndex each occupy four bytes. Levels are signed bytes.
 fn push32(out: &mut u8[], x: u32) {
     out.push(x.wrap_u8());
@@ -61,15 +82,15 @@ pub fn resolve(text: &[u8], breaks: &[u64]) -> Paragraph? {
     ends.push(n);
     offsets.push(text.len());
     unsafe {
-        lib := dlopen("libfribidi.so.0\0".cstr(), 2);
+        lib := open_library();
         if lib.is_null() {
             return None;
         }
-        defer dlclose(lib);
-        t := dlsym(lib, "fribidi_get_bidi_types\0".cstr());
-        b := dlsym(lib, "fribidi_get_bracket_types\0".cstr());
-        p := dlsym(lib, "fribidi_get_par_embedding_levels_ex\0".cstr());
-        r := dlsym(lib, "fribidi_reorder_line\0".cstr());
+        defer close_library(lib);
+        t := symbol(lib, "fribidi_get_bidi_types\0".cstr());
+        b := symbol(lib, "fribidi_get_bracket_types\0".cstr());
+        p := symbol(lib, "fribidi_get_par_embedding_levels_ex\0".cstr());
+        r := symbol(lib, "fribidi_reorder_line\0".cstr());
         if t.is_null() || b.is_null() || p.is_null() || r.is_null() {
             return None;
         }

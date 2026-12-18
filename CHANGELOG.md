@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.11.1 removes the POSIX loader import from Windows builds.
+
 - `grail-ui-text` 0.11.0 supports wrapped paragraphs combining two outline faces with color glyphs.
 
 - `grail-ui-text` 0.10.0 adds opt-in, bounded undo and redo, including selection direction and scroll position.
