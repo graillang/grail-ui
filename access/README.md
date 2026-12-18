@@ -24,9 +24,17 @@ Only expose data intended for local assistive technology. Call `close()`
 before teardown. The loader handle and four bytes per bridge stay alive
 for asynchronous activation callbacks until process exit.
 
-The flat tree reports roles, names and keyboard focus through AT-SPI.
-Node identities track visible slots, not document IDs. It does not expose
-text ranges, synthesized actions or global screen coordinates. Test with
+For a multiline editor, `editor(label, value, focused, x, y, w, h, &runs,
+anchor, caret)` also exposes the text, caret and selection through AT-SPI.
+Use UTF-8 byte offsets in the original value, even for reversed selections.
+Pass one `TextRun { lengths }` per visual line, with one byte count per
+selectable cluster, including a single entry for each LF or CRLF. Include
+an empty last run after a trailing break. Empty text uses one empty run.
+The runs must cover the value exactly, with anchor and caret at boundaries.
+Invalid ranges or more than 4097 runs or 65536 bytes fall back to value only.
+
+Node identities track visible slots, not document IDs. The bridge provides
+no synthesized actions, word boundaries or global screen coordinates. Test with
 `grail test`; the optional `GRAIL_ACCESSKIT` path exercises adapter creation.
 `GRAIL_EXPECT_ACCESS=1` additionally requires an enabled accessibility bus
 and activation within two seconds when the path is supplied.

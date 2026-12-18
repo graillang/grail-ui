@@ -12,7 +12,9 @@ fn main() {
         if b.requested() {
             activated = true;
             assert(b.begin("Accessible window", true));
-            b.item(.Button, "OK", "", true, 0.0, 0.0, 90.0, 30.0);
+            b.item(.Button, "OK", "", false, 0.0, 0.0, 90.0, 30.0);
+            lines := [ui_access::TextRun { lengths: u8[3, 2] }, ui_access::TextRun { lengths: [] }];
+            b.editor("Message", "日\r\n", true, 0.0, 30.0, 90.0, 60.0, &lines, 5, 3);
             b.finish();
         }
         host::sleep_ms(25);

@@ -4,9 +4,9 @@
   "packages": [
     {
       "name": "grail-ui-access",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "source": "root",
-      "manifest": "2e9a92ba5102481b80d1ed428bcc833b462e589dd89f3bc506105a55d960a495",
+      "manifest": "34e8b4458df87275d1856f528f72edf89195ad1327c0a65e46426416d4625568",
       "dependencies": []
     }
   ]
