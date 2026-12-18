@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `grail-ui` 0.2.0 adds allocation-free control states and hit regions,
+  antialiased surface meshes, sliders and meter geometry. The core remains
+  independent of the window system.
+
 - `grail-ui-access` 0.2.0 exposes multiline text, caret and selection through AT-SPI.
 
 - `grail-ui-text` 0.12.0 renders outline masks at quarter-pixel horizontal offsets without changing advances.

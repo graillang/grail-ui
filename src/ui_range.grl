@@ -1,0 +1,39 @@
+module ui_range;
+use ui_geometry;
+
+// The endpoints are the first and last pixel centres, not the exclusive
+// right edge. A one-pixel range can display a value but cannot set it.
+@no_alloc pub fn position(r: ui_geometry::Rect, t: f64) -> i64 {
+    r.x + (t.clamp(0.0, 1.0) * (r.w.max(1) - 1).f64()).round().i64()
+}
+
+@no_alloc pub fn value(r: ui_geometry::Rect, x: i64) -> f64? {
+    if r.w < 2 || r.h <= 0 { return None; }
+    Some((x.clamp(r.x, r.x + r.w - 1) - r.x).f64() / (r.w - 1).f64())
+}
+
+// Coverage for progress indicators and meters uses the full width.
+@no_alloc pub fn fill(width: i64, amount: f64) -> i64 {
+    (width.max(0).f64() * amount.clamp(0.0, 1.0)).round().i64()
+}
+
+@copy pub struct Slider {
+    pub thumb: ui_geometry::Rect,
+    pub fill: ui_geometry::Rect,
+    pub zero: i64
+}
+
+// Normalized unipolar or centred value. A large thumb is clamped but its
+// underlying value always uses the same axis, even at either end stop.
+@no_alloc pub fn slider(r: ui_geometry::Rect, t: f64, centre: f64, thumb: i64) -> Slider {
+    w := thumb.max(0).min(r.w.max(0));
+    h := r.h.max(0);
+    zero := position(r, centre);
+    x := position(r, t);
+    left := (x - w / 2).clamp(r.x, r.x + r.w.max(0) - w);
+    Slider {
+        thumb: ui_geometry::Rect { x: left, y: r.y, w, h },
+        fill: ui_geometry::Rect { x: zero.min(x), y: r.y, w: zero.max(x) - zero.min(x), h },
+        zero
+    }
+}

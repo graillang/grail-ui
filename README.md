@@ -14,6 +14,33 @@ not a single look or a mandatory application shell.
 [Optional Linux accessibility](access/) publishes a read-only window tree
 through AccessKit and AT-SPI. No access library is linked into the core.
 
+### Controls and paint
+
+Use `ui_controls::Control` with the application's role, bounds and state.
+`hit` keeps the entire half-open target active (unless disabled); `resolve`
+returns a face with an optional focus ring, selected-tab indicator and
+foreground. Insets affect the visible surface only. The host supplies a
+`Theme`, accent and text metrics. Use a contrasting `on_accent` and check
+contrast against your actual colors. A tool or tab can have no fill at rest.
+The host owns focus order, command dispatch and accessible names.
+
+`ui_paint::plate` fills one reusable `Surface`. Submit `vertices(&surface)`
+as unindexed triangles with straight-alpha blending before reusing it. A
+vertex is eight f32 values: logical x/y, normalized r/g/b/a, and two zeros
+for texture coordinates. Radius zero emits a quad. Positive radii add a
+coverage fringe up to half a physical pixel outside the box; pass the local
+backing scale including zoom and clip at parent edges. Colors and `mix` use
+0xRRGGBB in the host's component space. See `tests/controls.grl` for bounds,
+coverage and zero-size contracts. No SDL handle or allocator is needed.
+
+`ui_range::position` and `value` round-trip pixel centers on a horizontal
+axis. `value` clamps a captured drag, not the initial hit, and returns `None`
+if the axis is too small. `slider` computes a thumb and signed extent from
+a normalized neutral point (0 for level, 0.5 for pan). `fill` instead measures
+coverage from zero to the full width for a progress or level bar.
+
+### Geometry
+
 `ui_geometry::pixel(edge, scale)` snaps a logical coordinate to a physical
 pixel edge. `ui_geometry::pixels(rect, scale)` snaps each edge independently
 so adjacent rectangles meet. For a single-pixel divider, use the snapped

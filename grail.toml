@@ -1,6 +1,6 @@
 [package]
 name = "grail-ui"
-version = "0.1.0"
+version = "0.2.0"
 entry = "tests/segments.grl"
 unsafe = "forbid"
 license = "MIT"
@@ -12,3 +12,6 @@ ui_motion = ["Spring", "rest"]
 ui_rows = ["View", "reveal", "row", "hit"]
 ui_geometry = ["Rect", "contains", "pixel", "pixels", "Stroke", "stroke"]
 ui_segments = ["Strip", "cell", "hit"]
+ui_paint = ["mix", "Surface", "surface", "plate", "vertices"]
+ui_controls = ["Theme", "Role", "State", "Control", "Face", "hit", "inset", "resolve"]
+ui_range = ["position", "value", "fill", "Slider", "slider"]

@@ -1,0 +1,96 @@
+module ui_paint;
+use ui_geometry;
+
+// 0xRRGGBB in the host's working space. This is component interpolation,
+// not a conversion between display profiles.
+@no_alloc pub fn mix(a: u64, b: u64, amount: f64) -> u64 {
+    t := amount.clamp(0.0, 1.0);
+    mut out := 0;
+    for channel in 3 {
+        shift := channel * 8;
+        low := ((a >> shift) & 255).f64();
+        high := ((b >> shift) & 255).f64();
+        out = out | ((low + (high - low) * t).round().u64() << shift);
+    }
+    out
+}
+
+// One untextured triangle list. Each vertex is eight f32s: logical x,y,
+// straight RGBA in [0,1], then zero u,v. No renderer or display handles.
+// Four corners × four samples × (one face + two fringe triangles).
+@copy pub struct Surface {
+    v: [1152]f32 = [0.0; 1152],
+    n: u64 = 0
+}
+
+@no_alloc pub fn surface() -> Surface { Surface { .. } }
+@no_alloc pub fn vertices(s: &Surface) -> &[f32] { s.v[..s.n] }
+
+fn vertex(s: &mut Surface, x: f64, y: f64, color: u64, coverage: f32) {
+    i := s.n;
+    s.v[i] = x.f32();
+    s.v[i + 1] = y.f32();
+    s.v[i + 2] = ((color >> 16) & 255).f32() / 255.0;
+    s.v[i + 3] = ((color >> 8) & 255).f32() / 255.0;
+    s.v[i + 4] = (color & 255).f32() / 255.0;
+    s.v[i + 5] = coverage;
+    s.n += 8;
+}
+
+// Clockwise unit normals, including both ends of every quarter arc.
+const DX: [16]f64 = [0.0, 0.5, 0.8660254, 1.0, 1.0, 0.8660254, 0.5, 0.0,
+    0.0, -0.5, -0.8660254, -1.0, -1.0, -0.8660254, -0.5, 0.0];
+
+// Reuse a surface by calling plate again. The half-coverage contour is the
+// supplied box. The transition at the edge is one physical pixel wide.
+@no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
+    scale: f64, top: u64, bottom: u64) {
+    s.n = 0;
+    if box.w <= 0 || box.h <= 0 || scale <= 0.0 { return; }
+    x := box.x.f64();
+    y := box.y.f64();
+    w := box.w.f64();
+    h := box.h.f64();
+    if radius <= 0.0 {
+        vertex(s, x, y, top, 1.0);
+        vertex(s, x + w, y, top, 1.0);
+        vertex(s, x + w, y + h, bottom, 1.0);
+        vertex(s, x + w, y + h, bottom, 1.0);
+        vertex(s, x, y + h, bottom, 1.0);
+        vertex(s, x, y, top, 1.0);
+        return;
+    }
+    r := radius.min(w.min(h) * 0.5);
+    aa := (0.5 / scale).min(r);
+    mid := mix(top, bottom, 0.5);
+    mut prev_x := x + r;
+    mut prev_y := y + aa;
+    mut out_x := x + r;
+    mut out_y := y - aa;
+    mut prev := mix(top, bottom, aa / h);
+    for i in 16 {
+        cx := if i < 8 { x + w - r } else { x + r };
+        cy := if i >= 4 && i < 12 { y + h - r } else { y + r };
+        dx := DX[i];
+        dy := DX[(i + 12) % 16];
+        ix := cx + dx * (r - aa);
+        iy := cy + dy * (r - aa);
+        ox := cx + dx * (r + aa);
+        oy := cy + dy * (r + aa);
+        color := mix(top, bottom, (iy - y) / h);
+        vertex(s, x + w * 0.5, y + h * 0.5, mid, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        vertex(s, ix, iy, color, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        vertex(s, out_x, out_y, prev, 0.0);
+        vertex(s, ox, oy, color, 0.0);
+        vertex(s, ox, oy, color, 0.0);
+        vertex(s, ix, iy, color, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        prev_x = ix;
+        prev_y = iy;
+        out_x = ox;
+        out_y = oy;
+        prev = color;
+    }
+}

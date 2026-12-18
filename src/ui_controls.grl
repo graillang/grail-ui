@@ -1,0 +1,82 @@
+module ui_controls;
+use ui_geometry;
+use ui_paint;
+
+// Paint and route using the full bounds. Inset only the visible face.
+@copy pub struct Theme {
+    pub field: u64,
+    pub hover: u64,
+    pub ink: u64,
+    pub secondary: u64,
+    pub on_accent: u64,
+    pub focus: u64
+}
+
+@copy pub enum Role { Button, Toggle, Tab, Tool, Action }
+
+@copy pub struct State {
+    pub selected: bool = false,
+    pub hovered: bool = false,
+    pub pressed: bool = false,
+    pub focused: bool = false,
+    pub disabled: bool = false
+}
+
+@copy pub struct Control {
+    pub bounds: ui_geometry::Rect,
+    pub role: Role,
+    pub state: State
+}
+
+@no_alloc pub fn hit(c: Control, x: i64, y: i64) -> bool {
+    !c.state.disabled && ui_geometry::contains(c.bounds, x, y)
+}
+
+@no_alloc pub fn inset(r: ui_geometry::Rect, dx: i64, dy: i64) -> ui_geometry::Rect {
+    w := r.w.max(0);
+    h := r.h.max(0);
+    x := dx.clamp(0, w / 2);
+    y := dy.clamp(0, h / 2);
+    ui_geometry::Rect { x: r.x + x, y: r.y + y, w: w - 2 * x, h: h - 2 * y }
+}
+
+// label coordinates are measured by the host with the same font it draws.
+@copy pub struct Face {
+    pub box: ui_geometry::Rect,
+    pub fill: bool,
+    pub top: u64,
+    pub bottom: u64,
+    pub ink: u64,
+    pub ring: u64?,
+    pub indicator: bool
+}
+
+@no_alloc pub fn resolve(c: Control, theme: Theme, accent: u64, dx: i64, dy: i64) -> Face {
+    box := inset(c.bounds, dx, dy);
+    s := c.state;
+    active := s.selected || c.role == Role::Action;
+    hot := !s.disabled && (s.hovered || s.pressed);
+    quiet := c.role == Role::Tab || c.role == Role::Tool;
+    solid := active && !quiet;
+    mut fill := if hot { theme.hover } else { theme.field };
+    mut ink := if quiet && !hot { theme.secondary } else { theme.ink };
+    if solid {
+        fill = if hot { ui_paint::mix(accent, theme.ink, 0.18) } else { accent };
+        ink = theme.on_accent;
+    } else if active {
+        fill = ui_paint::mix(fill, accent, 0.16);
+        ink = accent;
+    }
+    if s.pressed && !s.disabled { fill = ui_paint::mix(fill, theme.on_accent, 0.16); }
+    if s.disabled {
+        fill = ui_paint::mix(theme.field, fill, 0.36);
+        ink = ui_paint::mix(fill, theme.secondary, 0.62);
+    }
+    Face {
+        box, fill: !quiet || hot || active || s.focused,
+        top: ui_paint::mix(fill, theme.ink, if hot { 0.05 } else { 0.022 }),
+        bottom: fill, ink,
+        ring: if s.focused && !s.disabled { Some(theme.focus) } else { None },
+        indicator: active && c.role == Role::Tab
+    }
+}

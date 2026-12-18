@@ -1,0 +1,83 @@
+use ui_controls;
+use ui_geometry;
+use ui_paint;
+use ui_range;
+
+@no_alloc fn plates() {
+    mut s := ui_paint::surface();
+    box := ui_geometry::Rect { x: -9, y: 2, w: 72, h: 22 };
+    assert(ui_paint::mix(0xff0080, 0x00ff80, 0.5) == 0x808080);
+    assert(ui_paint::mix(0xff0080, 0x00ff80, -3.0) == 0xff0080);
+    assert(ui_paint::mix(0xff0080, 0x00ff80, 2.0) == 0x00ff80);
+    scales: [6]f64 = [0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+    radii: [4]f64 = [0.0, 2.5, 4.0, 99.0];
+    for scale in scales {
+        for radius in radii {
+            ui_paint::plate(&mut s, box, radius, scale, 0xffffff, 0x000000);
+            v := ui_paint::vertices(&s);
+            assert(v.len() == if radius == 0.0 { 48 } else { 1152 });
+            edge := 0.5 / scale + 0.00001;
+            for i in v.len() / 8 {
+                j := i * 8;
+                assert(v[j].f64() >= -9.0 - edge && v[j].f64() <= 63.0 + edge);
+                assert(v[j + 1].f64() >= 2.0 - edge && v[j + 1].f64() <= 24.0 + edge);
+                for k in 4 {
+                    assert(v[j + 2 + k] >= 0.0 && v[j + 2 + k] <= 1.0);
+                }
+            }
+            if radius > 0.0 {
+                assert(((v[9] - v[33]).f64() * scale - 1.0).abs() < 0.00001);
+            }
+        }
+    }
+    ui_paint::plate(&mut s, box, 1.0, 0.0, 0, 0);
+    assert(ui_paint::vertices(&s).len() == 0);
+}
+
+@no_alloc fn controls() {
+    theme := ui_controls::Theme { field: 0, hover: 1, ink: 2, secondary: 3, on_accent: 4, focus: 5 };
+    r := ui_geometry::Rect { x: -2, y: 7, w: 41, h: 20 };
+    mut c := ui_controls::Control {
+        bounds: r, role: ui_controls::Role::Tab, state: ui_controls::State { .. }
+    };
+    assert(ui_controls::hit(c, -2, 7) && !ui_controls::hit(c, 39, 7));
+    assert(!ui_controls::resolve(c, theme, 6, 2, 2).fill);
+    c.state.selected = true;
+    c.state.focused = true;
+    selected := ui_controls::resolve(c, theme, 6, 2, 2);
+    assert(selected.indicator && selected.ring == Some(5));
+    assert(selected.box.x == 0 && selected.box.y == 9 && selected.box.w == 37);
+    c.state.disabled = true;
+    assert(!ui_controls::hit(c, 0, 9));
+    disabled := ui_controls::resolve(c, theme, 6, 2, 2);
+    assert(disabled.ring.is_none());
+    c.state.disabled = false;
+    c.role = ui_controls::Role::Toggle;
+    assert(ui_controls::resolve(c, theme, 6, 2, 2).ink == theme.on_accent);
+}
+
+@no_alloc fn ranges() {
+    for width in 180 {
+        r := ui_geometry::Rect { x: -9, y: 0, w: width.i64(), h: 5 };
+        assert(ui_range::fill(r.w, 2.0) == r.w && ui_range::fill(r.w, -0.5) == 0);
+        if width < 2 {
+            assert(ui_range::value(r, 0).is_none());
+            continue;
+        }
+        for i in width {
+            x := r.x + i.i64();
+            t := ui_range::value(r, x).expect("visible range");
+            assert(ui_range::position(r, t) == x);
+            f := ui_range::slider(r, t, 0.5, 3);
+            assert(f.thumb.x >= r.x && f.thumb.x + f.thumb.w <= r.x + r.w);
+            assert(ui_geometry::contains(f.thumb, x, 0));
+            assert(f.fill.w == (x - f.zero).abs());
+        }
+    }
+}
+
+fn main() {
+    plates();
+    controls();
+    ranges();
+}
