@@ -160,10 +160,12 @@ impl Editor {
         if self.preview.len() > 0 || x != x || !valid(self.text(), line) {
             return;
         }
-        for i in line.clusters.len() {
-            c := line.clusters[i];
-            if x < c.x + c.advance * 0.5 {
-                self.place(c.start, extend);
+        for c in &line.clusters {
+            if c.advance <= 0.0 { continue; }
+            right := c.x + c.advance;
+            if (x >= c.x || c.x == 0.0) && (x < right || right == line.advance) {
+                past := x >= c.x + c.advance * 0.5;
+                self.place(if past != c.rtl { c.end } else { c.start }, extend);
                 return;
             }
         }
@@ -182,13 +184,7 @@ impl Editor {
         if (down && i + 1 == lines.len()) || (!down && i == 0) {
             return;
         }
-        mut x := lines[i].advance;
-        for c in &lines[i].clusters {
-            if c.start >= self.head {
-                x = c.x;
-                break;
-            }
-        }
+        x := caret_x(&lines[i], self.head);
         target := if down { i + 1 } else { i - 1 };
         self.click(&lines[target], x, extend);
     }
@@ -227,6 +223,16 @@ impl Editor {
         }
         self.replace("", fixed, head);
     }
+}
+
+// At a split caret prefer the leading edge of the next logical cluster.
+pub fn caret_x(line: &ui_type::Line, at: u64) -> f64 {
+    mut edge := line.advance;
+    for c in &line.clusters {
+        if c.start >= at { return if c.rtl { c.x + c.advance } else { c.x }; }
+        edge = if c.rtl { c.x } else { c.x + c.advance };
+    }
+    edge
 }
 
 // The caller supplies the current committed layout. Refuse out-of-range

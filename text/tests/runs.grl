@@ -96,6 +96,15 @@ fn main() {
         last := line.clusters[line.clusters.len() - 1];
         assert(last.start == 8 && last.x + last.advance == line.image.advance);
         assert(ink(&line.image) > 0);
+        mut editor := ui_edit::multiline();
+        assert(editor.insert(text.bytes()));
+        row := ui_type::edit_line(&line, 8, text.len()).expect("editable");
+        editor.click(&row, last.x + last.advance * 0.75, false);
+        assert(editor.caret() == 8 && ui_edit::caret_x(&row, 8) == line.advance);
+        editor.click(&row, last.x + last.advance * 0.25, true);
+        assert(editor.selected() == "ש".bytes());
+        editor.delete(&[row], false);
+        assert(editor.text() == "Status: לום 42".bytes());
     }
     factory := ui_type::raster(&font, "Factory", regular).expect("Factory");
     user := ui_type::raster(&font, "User", regular).expect("User");

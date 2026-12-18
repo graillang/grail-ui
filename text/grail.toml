@@ -1,11 +1,11 @@
 [package]
 name = "grail-ui-text"
-version = "0.12.0"
+version = "0.13.0"
 entry = "tests/runs.grl"
 license = "MIT"
 repository = "https://github.com/sashaduke/grail-ui"
 
 [exports]
 ui_bidi = ["Run", "Paragraph", "resolve"]
-ui_edit = ["Editor", "empty", "multiline"]
-ui_type = ["Style", "Run", "raster", "raster_batch", "raster_with_boxes", "Cluster", "Line", "layout", "layout_with_fallback", "raster_with_fallback", "VisualCluster", "VisualLine", "visual_line", "ColorLine", "color_line"]
+ui_edit = ["Editor", "empty", "multiline", "caret_x"]
+ui_type = ["Style", "Run", "raster", "raster_batch", "raster_with_boxes", "Cluster", "Line", "layout", "layout_with_fallback", "raster_with_fallback", "VisualCluster", "VisualLine", "visual_line", "edit_line", "ColorLine", "color_line"]

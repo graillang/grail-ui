@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `grail-ui-text` 0.13.0 maps mixed-direction rows into editable logical
+  ranges with visual hit testing and caret placement.
+
 - `ui_segments::spaced_cell` and `spaced_hit` divide rows with explicit
   gutters. Pointer lookup, including the existing `hit`, is constant time.
 
