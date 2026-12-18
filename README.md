@@ -105,11 +105,21 @@ Very wide requests are capped to leave room for overhang and a two-em mask;
 actual ink bounds are checked by raster. Invalid inputs, unsupported cluster
 order or an indivisible cluster exceeding slice limits return `[]`.
 
-## Optional bidirectional runs (Linux)
+## Optional bidirectional runs (Linux and Windows)
 
 `ui_bidi::resolve(text, breaks) -> Paragraph?` maps logical UTF-8 bytes to
 visual runs, **not pixels or caret positions**. This separate module loads
-`libfribidi.so.0` at runtime (tested with FriBidi 1.0.18 on x86-64 Linux).
+`libfribidi.so.0` on Linux or `libfribidi-0.dll` on Windows at runtime.
+On Windows the optional loader searches the application directory and
+System32, **not** the working directory or PATH. Place the library beside
+the executable. The main text imports are `harfbuzz.dll` and
+`harfbuzz-raster.dll`; link the raster library against that same core DLL.
+
+Verified with FriBidi 1.0.18 on x86-64 Linux and the Windows x86-64 build
+under Wine 11.23 (MinGW HarfBuzz 15.2, Adwaita Sans and Noto Sans CJK;
+no PNG support in this Windows build). This does not test native Windows
+input, DirectWrite, macOS or a display driver.
+
 Existing LTR APIs are unchanged. Set `TEST_FRIBIDI=1` to require
 the optional library when running the package tests.
 
@@ -199,6 +209,8 @@ also test Japanese fallback, wrapping and caret positions. No font is
 distributed with the package.
 
 ## Changelog
+
+- 0.11.1: Load optional FriBidi on Windows without importing `dl.dll`.
 
 - 0.11.0: Wrap LTR lines using both outline and bitmap color fallback.
 - 0.10.0: Opt into bounded undo and redo for text, selection and viewport.
