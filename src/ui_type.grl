@@ -3,7 +3,7 @@ use strings;
 use ui_bidi;
 
 // Physical pixels per em, OpenType wght and tabular figures (tnum).
-@copy pub struct Style {
+$copy pub struct Style {
     pub px: f64,
     pub weight: f64,
     pub tabular: bool,
@@ -22,27 +22,27 @@ pub struct Run {
     pub glyphs: u64
 }
 
-@c struct Feature {
+$c struct Feature {
     tag: u32,
     value: u32,
     start: u32,
     end: u32
 }
-@c struct Info {
+$c struct Info {
     glyph: u32,
     mask: u32,
     cluster: u32,
     var1: u32,
     var2: u32
 }
-@c struct Position {
+$c struct Position {
     dx: i32,
     dy: i32,
     x: i32,
     y: i32,
     var: u32
 }
-@c struct Extents {
+$c struct Extents {
     x: i32,
     y: i32,
     w: u32,
@@ -555,7 +555,7 @@ fn pixels(mask: u8[], e: Extents, pen: i64, glyphs: u64) -> Run? {
 
 // Absolute half-open UTF-8 byte ranges. Positions are physical pixels from
 // the left edge of this line; several glyphs can share one caret interval.
-@copy pub struct Cluster {
+$copy pub struct Cluster {
     pub start: u64,
     pub end: u64,
     pub x: f64,
@@ -740,7 +740,7 @@ pub fn layout_with_fallback(
 }
 
 // A visual caret interval; start and end still address logical UTF-8.
-@copy pub struct VisualCluster {
+$copy pub struct VisualCluster {
     pub start: u64,
     pub end: u64,
     pub x: f64,
@@ -776,7 +776,7 @@ pub fn edit_line(line: &VisualLine, start: u64, end: u64) -> Line? {
     Some(Line { start, end, advance: line.advance, clusters })
 }
 
-@copy struct Item {
+$copy struct Item {
     start: u64,
     end: u64,
     script: u32
@@ -919,7 +919,7 @@ pub struct ColorLine {
     pub image: Run
 }
 
-@c struct GlyphBox {
+$c struct GlyphBox {
     x: i32,
     y: i32,
     w: i32,

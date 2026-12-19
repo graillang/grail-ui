@@ -27,7 +27,7 @@ use strings;
 }
 
 // A logical UTF-8 span. Odd embedding levels shape right to left.
-@copy pub struct Run {
+$copy pub struct Run {
     pub start: u64,
     pub end: u64,
     pub level: u8
