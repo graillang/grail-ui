@@ -4,6 +4,8 @@
 
 - Migrated to Grail Round 2 spellings (`$copy`, `$no_alloc`);
   re-pinned `.grail-toolchain` to Grail cfbe48e11.
+- `grail-ui-text` and `grail-ui-access` migrated the same way;
+  `text/.grail-toolchain` re-pinned to cfbe48e11.
 
 - `ui_scroll` reveals variable-size selections and resolves proportional
   scrollbar thumbs, track presses and captured drags in a continuous axis.

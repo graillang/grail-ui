@@ -11,7 +11,7 @@ extern "C" lib "glib-2.0" fn g_atomic_int_get(p: u64) -> i32;
 extern "C" lib "glib-2.0" fn g_atomic_int_compare_and_exchange(p: u64, old: i32, new: i32) -> i32;
 
 extern "C" lib "glib-2.0" fn g_atomic_pointer_exchange(p: u64, value: u64) -> u64;
-@c struct Bounds {
+$c struct Bounds {
     x0: f64,
     y0: f64,
     x1: f64,
@@ -48,7 +48,7 @@ extern "C" fn deliver(slot: u64) -> u64 {
 // counts bytes for one selectable unit. Pass CRLF as one unit.
 pub struct TextRun { pub lengths: u8[] }
 
-@c struct Selection { anchor: u64, start: u64, focus: u64, end: u64 }
+$c struct Selection { anchor: u64, start: u64, focus: u64, end: u64 }
 
 fn selection(value: &str, runs: &TextRun[], anchor: u64, caret: u64, parent: u64) -> Selection? {
     if runs.len() == 0 || runs.len() > 4097 || value.len() > 65536 { return None; }
