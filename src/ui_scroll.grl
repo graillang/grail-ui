@@ -2,7 +2,7 @@ module ui_scroll;
 
 // One finite axis. Offsets are in the host's units (rows or logical points),
 // the track is in local paint units. The host owns capture and styling.
-@copy pub struct View {
+$copy pub struct View {
     pub extent: f64,
     pub visible: f64,
     pub offset: f64
@@ -10,21 +10,21 @@ module ui_scroll;
 
 // Reveal [start,end) with the least movement. If a cell is taller than the
 // window, keep its leading edge visible. Limits always win over padding.
-@no_alloc pub fn reveal(v: View, start: f64, end: f64) -> f64 {
+$no_alloc pub fn reveal(v: View, start: f64, end: f64) -> f64 {
     if v.visible <= 0.0 || v.visible >= v.extent { return 0.0; }
     high := (v.extent - v.visible).min(start.max(0.0));
     low := (end - v.visible).clamp(0.0, high);
     v.offset.clamp(low, high)
 }
 
-@copy pub struct Thumb {
+$copy pub struct Thumb {
     pub start: f64,
     pub length: f64,
     travel: f64,
     limit: f64
 }
 
-@no_alloc pub fn thumb(v: View, track: f64, minimum: f64) -> Thumb? {
+$no_alloc pub fn thumb(v: View, track: f64, minimum: f64) -> Thumb? {
     if track <= 0.0 || minimum < 0.0 || v.visible <= 0.0 || v.extent <= v.visible { return None; }
     length := (track * (v.visible / v.extent)).max(minimum);
     if length >= track || length <= 0.0 { return None; }
@@ -36,12 +36,12 @@ module ui_scroll;
 
 // The host can hit-test a wider strip than the one it draws. A press on
 // the thumb keeps its grab offset; a track press centers it on the pointer.
-@no_alloc pub fn grab(t: Thumb, pointer: f64) -> f64 {
+$no_alloc pub fn grab(t: Thumb, pointer: f64) -> f64 {
     if pointer >= t.start && pointer < t.start + t.length { pointer - t.start }
     else { t.length * 0.5 }
 }
 
 // Capture once, update on press and every motion, including beyond the track.
-@no_alloc pub fn drag(t: Thumb, grabbed: f64, pointer: f64) -> f64 {
+$no_alloc pub fn drag(t: Thumb, grabbed: f64, pointer: f64) -> f64 {
     t.limit * ((pointer - grabbed) / t.travel).clamp(0.0, 1.0)
 }

@@ -1,7 +1,7 @@
 use ui_geometry;
 use ui_segments;
 
-@no_alloc fn gutters() {
+$no_alloc fn gutters() {
     for w in 45 {
         for count in 8 {
             s := ui_segments::Strip { bounds: ui_geometry::Rect { x: -11, y: 8, w: w.i64(), h: 6 }, count };

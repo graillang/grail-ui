@@ -3,7 +3,7 @@ use ui_geometry;
 use ui_paint;
 
 // Paint and route using the full bounds. Inset only the visible face.
-@copy pub struct Theme {
+$copy pub struct Theme {
     pub field: u64,
     pub hover: u64,
     pub ink: u64,
@@ -12,9 +12,9 @@ use ui_paint;
     pub focus: u64
 }
 
-@copy pub enum Role { Button, Toggle, Tab, Tool, Action }
+$copy pub enum Role { Button, Toggle, Tab, Tool, Action }
 
-@copy pub struct State {
+$copy pub struct State {
     pub selected: bool = false,
     pub hovered: bool = false,
     pub pressed: bool = false,
@@ -22,17 +22,17 @@ use ui_paint;
     pub disabled: bool = false
 }
 
-@copy pub struct Control {
+$copy pub struct Control {
     pub bounds: ui_geometry::Rect,
     pub role: Role,
     pub state: State
 }
 
-@no_alloc pub fn hit(c: Control, x: i64, y: i64) -> bool {
+$no_alloc pub fn hit(c: Control, x: i64, y: i64) -> bool {
     !c.state.disabled && ui_geometry::contains(c.bounds, x, y)
 }
 
-@no_alloc pub fn inset(r: ui_geometry::Rect, dx: i64, dy: i64) -> ui_geometry::Rect {
+$no_alloc pub fn inset(r: ui_geometry::Rect, dx: i64, dy: i64) -> ui_geometry::Rect {
     w := r.w.max(0);
     h := r.h.max(0);
     x := dx.clamp(0, w / 2);
@@ -41,7 +41,7 @@ use ui_paint;
 }
 
 // label coordinates are measured by the host with the same font it draws.
-@copy pub struct Face {
+$copy pub struct Face {
     pub box: ui_geometry::Rect,
     pub fill: bool,
     pub top: u64,
@@ -51,7 +51,7 @@ use ui_paint;
     pub indicator: bool
 }
 
-@no_alloc pub fn resolve(c: Control, theme: Theme, accent: u64, dx: i64, dy: i64) -> Face {
+$no_alloc pub fn resolve(c: Control, theme: Theme, accent: u64, dx: i64, dy: i64) -> Face {
     box := inset(c.bounds, dx, dy);
     s := c.state;
     active := s.selected || c.role == Role::Action;

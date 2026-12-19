@@ -1,24 +1,24 @@
 module ui_geometry;
 
 // Integer edges in the host's current coordinate space. Right and bottom are exclusive.
-@copy pub struct Rect {
+$copy pub struct Rect {
     pub x: i64,
     pub y: i64,
     pub w: i64,
     pub h: i64
 }
 
-@no_alloc pub fn contains(r: Rect, x: i64, y: i64) -> bool {
+$no_alloc pub fn contains(r: Rect, x: i64, y: i64) -> bool {
     x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h
 }
 
 // Snap shared edges, not widths. Inputs are finite logical UI coordinates
 // in the host's display range and a positive backing scale.
-@no_alloc pub fn pixel(edge: f64, scale: f64) -> i64 {
+$no_alloc pub fn pixel(edge: f64, scale: f64) -> i64 {
     (edge * scale).round().i64()
 }
 
-@no_alloc pub fn pixels(r: Rect, scale: f64) -> Rect {
+$no_alloc pub fn pixels(r: Rect, scale: f64) -> Rect {
     x := pixel(r.x.f64(), scale);
     y := pixel(r.y.f64(), scale);
     Rect {
@@ -31,7 +31,7 @@ module ui_geometry;
 
 // Half-widths in logical units of a straight stroke or a narrow ring. The
 // plateau at peak alpha extends through inner; fade to zero at outer.
-@copy pub struct Stroke {
+$copy pub struct Stroke {
     pub inner: f64,
     pub outer: f64,
     pub peak: f64
@@ -39,7 +39,7 @@ module ui_geometry;
 
 // Box-filter the stroke across one physical pixel. When it is narrower
 // than a pixel the plateau is translucent, not an inverted strip.
-@no_alloc pub fn stroke(width: f64, scale: f64) -> Stroke {
+$no_alloc pub fn stroke(width: f64, scale: f64) -> Stroke {
     if width <= 0.0 || scale <= 0.0 {
         return Stroke { inner: 0.0, outer: 0.0, peak: 0.0 };
     }

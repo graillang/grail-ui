@@ -1,15 +1,15 @@
 module ui_segments;
 use ui_geometry;
 
-@copy pub struct Strip {
+$copy pub struct Strip {
     pub bounds: ui_geometry::Rect,
     pub count: u64
 }
 
 // Spare pixels go to the first cells. Below one pixel per cell the
 // entire row is unavailable, not a set of invisible click targets.
-@copy struct Layout { base: i64, extra: i64, step: i64 }
-@no_alloc fn layout(strip: Strip, gap: i64) -> Layout? {
+$copy struct Layout { base: i64, extra: i64, step: i64 }
+$no_alloc fn layout(strip: Strip, gap: i64) -> Layout? {
     r := strip.bounds;
     if strip.count == 0 || r.h <= 0 || r.w <= 0 || gap < 0 || strip.count > r.w.u64() { return None; }
     if strip.count == 1 { return Some(Layout { base: r.w, extra: 0, step: r.w }); }
@@ -20,7 +20,7 @@ use ui_geometry;
     Some(Layout { base, extra: room % n, step: base + gap })
 }
 
-@no_alloc pub fn spaced_cell(strip: Strip, gap: i64, index: u64) -> ui_geometry::Rect? {
+$no_alloc pub fn spaced_cell(strip: Strip, gap: i64, index: u64) -> ui_geometry::Rect? {
     if index >= strip.count { return None; }
     p := layout(strip, gap)?;
     r := strip.bounds;
@@ -33,7 +33,7 @@ use ui_geometry;
 
 // Invert the two runs of widths without scanning the row. The gutters
 // are not part of either target, including at the last wider cell.
-@no_alloc pub fn spaced_hit(strip: Strip, gap: i64, x: i64, y: i64) -> u64? {
+$no_alloc pub fn spaced_hit(strip: Strip, gap: i64, x: i64, y: i64) -> u64? {
     p := layout(strip, gap)?;
     if !ui_geometry::contains(strip.bounds, x, y) { return None; }
     d := x - strip.bounds.x;
@@ -46,10 +46,10 @@ use ui_geometry;
     Some((p.extra + (d - wide) / p.step).u64())
 }
 
-@no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
+$no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
     spaced_cell(strip, 0, index)
 }
 
-@no_alloc pub fn hit(strip: Strip, x: i64, y: i64) -> u64? {
+$no_alloc pub fn hit(strip: Strip, x: i64, y: i64) -> u64? {
     spaced_hit(strip, 0, x, y)
 }

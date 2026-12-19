@@ -3,7 +3,7 @@ use ui_geometry;
 use ui_paint;
 use ui_range;
 
-@no_alloc fn plates() {
+$no_alloc fn plates() {
     mut s := ui_paint::surface();
     box := ui_geometry::Rect { x: -9, y: 2, w: 72, h: 22 };
     assert(ui_paint::mix(0xff0080, 0x00ff80, 0.5) == 0x808080);
@@ -34,7 +34,7 @@ use ui_range;
     assert(ui_paint::vertices(&s).len() == 0);
 }
 
-@no_alloc fn controls() {
+$no_alloc fn controls() {
     theme := ui_controls::Theme { field: 0, hover: 1, ink: 2, secondary: 3, on_accent: 4, focus: 5 };
     r := ui_geometry::Rect { x: -2, y: 7, w: 41, h: 20 };
     mut c := ui_controls::Control {
@@ -56,7 +56,7 @@ use ui_range;
     assert(ui_controls::resolve(c, theme, 6, 2, 2).ink == theme.on_accent);
 }
 
-@no_alloc fn ranges() {
+$no_alloc fn ranges() {
     for width in 180 {
         r := ui_geometry::Rect { x: -9, y: 0, w: width.i64(), h: 5 };
         assert(ui_range::fill(r.w, 2.0) == r.w && ui_range::fill(r.w, -0.5) == 0);

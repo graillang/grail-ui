@@ -1,6 +1,6 @@
 use ui_scroll;
 
-@no_alloc fn ranges() {
+$no_alloc fn ranges() {
     v := ui_scroll::View { extent: 1250.0, visible: 250.0, offset: 50.0 };
     assert(ui_scroll::reveal(v, 50.0, 300.0) == 50.0);
     assert(ui_scroll::reveal(v, 10.25, 125.75) == 10.25);

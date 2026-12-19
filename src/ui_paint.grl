@@ -3,7 +3,7 @@ use ui_geometry;
 
 // 0xRRGGBB in the host's working space. This is component interpolation,
 // not a conversion between display profiles.
-@no_alloc pub fn mix(a: u64, b: u64, amount: f64) -> u64 {
+$no_alloc pub fn mix(a: u64, b: u64, amount: f64) -> u64 {
     t := amount.clamp(0.0, 1.0);
     mut out := 0;
     for channel in 3 {
@@ -18,13 +18,13 @@ use ui_geometry;
 // One untextured triangle list. Each vertex is eight f32s: logical x,y,
 // straight RGBA in [0,1], then zero u,v. No renderer or display handles.
 // Four corners × four samples × (one face + two fringe triangles).
-@copy pub struct Surface {
+$copy pub struct Surface {
     v: [1152]f32 = [0.0; 1152],
     n: u64 = 0
 }
 
-@no_alloc pub fn surface() -> Surface { Surface { .. } }
-@no_alloc pub fn vertices(s: &Surface) -> &[f32] { s.v[..s.n] }
+$no_alloc pub fn surface() -> Surface { Surface { .. } }
+$no_alloc pub fn vertices(s: &Surface) -> &[f32] { s.v[..s.n] }
 
 fn vertex(s: &mut Surface, x: f64, y: f64, color: u64, coverage: f32) {
     i := s.n;
@@ -43,7 +43,7 @@ const DX: [16]f64 = [0.0, 0.5, 0.8660254, 1.0, 1.0, 0.8660254, 0.5, 0.0,
 
 // Reuse a surface by calling plate again. The half-coverage contour is the
 // supplied box. The transition at the edge is one physical pixel wide.
-@no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
+$no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
     scale: f64, top: u64, bottom: u64) {
     s.n = 0;
     if box.w <= 0 || box.h <= 0 || scale <= 0.0 { return; }
