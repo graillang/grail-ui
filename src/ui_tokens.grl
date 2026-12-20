@@ -37,6 +37,30 @@ pub const RADIUS_PANEL: f64 = 8.0;
 pub const RADIUS_CARD: f64 = 10.0;
 pub const RADIUS_SHEET: f64 = 12.0;
 
+// Single-file semantic bindings derived from the ladders above.
+// Change a value here and every standardized element across the UI updates
+// concentrically without editing individual widgets or modules.
+pub const BORDER_PX: i64 = 1;
+pub const CARD_HEADER_H: i64 = HEIGHT_STANDARD;
+pub const CARD_ACCENT_W: i64 = 3;
+pub const CARD_ACCENT_INSET: i64 = 7;
+pub const TAB_INDICATOR_H: i64 = 2;
+
+pub const RADIUS_DOCK: f64 = RADIUS_PANEL;
+pub const RADIUS_DOCK_ITEM: f64 = 5.0; // concentric_radius(RADIUS_DOCK, 3.0)
+pub const RADIUS_PILL: f64 = RADIUS_CONTROL;
+pub const RADIUS_TOOL: f64 = RADIUS_SMALL;
+pub const RADIUS_SEG: f64 = RADIUS_SMALL;
+pub const RADIUS_WELL: f64 = RADIUS_MICRO; // concentric_radius(RADIUS_CARD, PAD_COMPACT)
+pub const RADIUS_KEY_WHITE: f64 = RADIUS_SMALL;
+pub const RADIUS_KEY_BLACK: f64 = RADIUS_MICRO;
+pub const RADIUS_PAD: f64 = RADIUS_CONTROL;
+
+// Shared optical text cap heights for uniform vertical centering.
+pub const TEXT_CAP_H: i64 = 11;
+pub const TITLE_CAP_H: i64 = 13;
+pub const TEXT_OPTICAL_DY: i64 = 0;
+
 // Stroke and vector icon weight ladder (logical px).
 pub const STROKE_HAIRLINE: f64 = 1.0;
 pub const STROKE_FOCUS: f64 = 2.0;

@@ -6,6 +6,10 @@ use ui_segments;
 use ui_tokens;
 
 $no_alloc fn concentric_invariants() {
+    // Centralized semantic token concentricity.
+    assert(ui_tokens::RADIUS_DOCK_ITEM == ui_tokens::concentric_radius(ui_tokens::RADIUS_DOCK, 3.0));
+    assert(ui_tokens::RADIUS_WELL == ui_tokens::concentric_radius(ui_tokens::RADIUS_CARD, ui_tokens::PAD_COMPACT.f64()));
+
     // Exact concentricity: R_inner = max(0, R_outer - inset), sharp stays sharp.
     assert(ui_tokens::concentric_radius(0.0, 1.0) == 0.0);
     assert(ui_tokens::concentric_radius(-4.0, 1.0) == 0.0);
