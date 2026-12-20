@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added centralized signal curve, cable stroke, AA feather (`STROKE_CURVE`, `STROKE_CABLE_*`, `AA_FRINGE_PX`), and chrome/board margin tokens (`BAR_INSET_X`, `BOARD_MARGIN`, `BOARD_MARGIN_WIDE`) in `ui_tokens`.
+
 - Centralize semantic surface, control, and typography tokens (`BORDER_PX`, `CARD_HEADER_H`, `RADIUS_DOCK`/`RADIUS_DOCK_ITEM`/`RADIUS_PILL`/`RADIUS_TOOL`/`RADIUS_SEG`/`RADIUS_WELL`/`RADIUS_KEY_*`/`RADIUS_PAD`, `TEXT_CAP_H`, `TITLE_CAP_H`) in `src/ui_tokens.grl`.
 - Added `DESIGN_RULES.md` codifying concentric corner radii, 1:1 aspect and
   pixel-grid snapping, 4 px spatial rhythm, control height tiers, stroke and

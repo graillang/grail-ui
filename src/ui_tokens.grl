@@ -64,9 +64,20 @@ pub const TEXT_OPTICAL_DY: i64 = 0;
 // Stroke and vector icon weight ladder (logical px).
 pub const STROKE_HAIRLINE: f64 = 1.0;
 pub const STROKE_FOCUS: f64 = 2.0;
+pub const STROKE_CURVE: f64 = 1.85;
+pub const STROKE_CABLE_AUDIO: f64 = 2.4;
+pub const STROKE_CABLE_CONTROL: f64 = 1.85;
+pub const STROKE_CABLE_FEEDBACK: f64 = 2.6;
+pub const STROKE_CABLE_DASHED: f64 = 2.0;
+pub const AA_FRINGE_PX: f64 = 1.25;
 pub const ICON_STROKE_SM: f64 = 1.5;
 pub const ICON_STROKE_MD: f64 = 1.75;
 pub const ICON_STROKE_LG: f64 = 2.0;
+
+// Chrome bar edge insets and Patch board perimeter margins (logical px).
+pub const BAR_INSET_X: i64 = PAD_STANDARD;
+pub const BOARD_MARGIN: i64 = 16;
+pub const BOARD_MARGIN_WIDE: i64 = 20;
 
 // Compass angular convention: 0 = 12 o'clock (0, -1), +PI/2 = 3 o'clock.
 pub const ANGLE_TOP: f64 = 0.0;
