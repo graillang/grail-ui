@@ -1,0 +1,245 @@
+use math;
+use ui_controls;
+use ui_geometry;
+use ui_paint;
+use ui_segments;
+use ui_tokens;
+
+$no_alloc fn concentric_invariants() {
+    // Exact concentricity: R_inner = max(0, R_outer - inset), sharp stays sharp.
+    assert(ui_tokens::concentric_radius(0.0, 1.0) == 0.0);
+    assert(ui_tokens::concentric_radius(-4.0, 1.0) == 0.0);
+    assert(ui_tokens::concentric_radius(10.0, 1.0) == 9.0);
+    assert(ui_tokens::concentric_radius(10.0, 8.0) == 2.0);
+    assert(ui_tokens::concentric_radius(8.0, 12.0) == 0.0);
+    assert(ui_tokens::concentric_radius(8.0, -3.0) == 8.0);
+
+    // Minimum floor for nested rounded wells never exceeds R_outer or turns sharp into rounded.
+    assert(ui_tokens::concentric_radius_min(0.0, 4.0, 2.0) == 0.0);
+    assert(ui_tokens::concentric_radius_min(10.0, 8.0, 2.0) == 2.0);
+    assert(ui_tokens::concentric_radius_min(7.0, 8.0, 2.0) == 2.0);
+    assert(ui_tokens::concentric_radius_min(3.0, 8.0, 5.0) == 3.0);
+
+    // 4 px grid snapping (positive and negative).
+    assert(ui_tokens::grid_snap(0) == 0);
+    assert(ui_tokens::grid_snap(1) == 0);
+    assert(ui_tokens::grid_snap(2) == 4);
+    assert(ui_tokens::grid_snap(6) == 8);
+    assert(ui_tokens::grid_snap(7) == 8);
+    assert(ui_tokens::grid_snap(-2) == -4);
+    assert(ui_tokens::grid_snap(-5) == -4);
+
+    // RoundedRect concentric inset & outward border growth.
+    card := ui_geometry::rounded(ui_geometry::Rect { x: 10, y: 20, w: 240, h: 160 }, ui_tokens::RADIUS_CARD);
+    assert(card.radius == 10.0);
+    border_fill := ui_geometry::inset_rounded(card, 1, 1);
+    assert(border_fill.rect.x == 11 && border_fill.rect.y == 21);
+    assert(border_fill.rect.w == 238 && border_fill.rect.h == 158);
+    assert(border_fill.radius == 9.0);
+
+    well := ui_geometry::inset_rounded_min(card, 8, 8, ui_tokens::RADIUS_MICRO);
+    assert(well.rect.x == 18 && well.rect.y == 28 && well.rect.w == 224 && well.rect.h == 144);
+    assert(well.radius == 2.0);
+
+    // Outward routing/selection highlight grows concentrically without moving inner origin.
+    focus_ring := ui_geometry::outset_rounded(card, 2);
+    assert(focus_ring.rect.x == 8 && focus_ring.rect.y == 18);
+    assert(focus_ring.rect.w == 244 && focus_ring.rect.h == 164);
+    assert(focus_ring.radius == 12.0);
+
+    // Sharp outer stays sharp on outset.
+    sharp := ui_geometry::rounded(ui_geometry::Rect { x: 0, y: 0, w: 40, h: 20 }, 0.0);
+    assert(ui_geometry::outset_rounded(sharp, 2).radius == 0.0);
+
+    // Asymmetric inset uses max(dx, dy) so corners never intrude into thinner margin.
+    asym := ui_geometry::inset_rounded(card, 4, 8);
+    assert(asym.radius == 2.0);
+
+    // Oversized inset collapses safely with non-negative dimensions and zero radius.
+    collapsed := ui_geometry::inset_rounded(card, 200, 200);
+    assert(collapsed.rect.w == 0 && collapsed.rect.h == 0 && collapsed.radius == 0.0);
+
+    // Framed paired outer/inner corners (header bar: rounded top, sharp bottom).
+    hdr := ui_geometry::framed(
+        ui_geometry::Rect { x: 10, y: 20, w: 200, h: 28 },
+        ui_geometry::corners_top(ui_tokens::RADIUS_PANEL),
+        1
+    );
+    assert(hdr.outer_corners.tl == 8.0 && hdr.outer_corners.tr == 8.0);
+    assert(hdr.outer_corners.br == 0.0 && hdr.outer_corners.bl == 0.0);
+    assert(hdr.inner.x == 11 && hdr.inner.y == 21 && hdr.inner.w == 198 && hdr.inner.h == 26);
+    assert(hdr.inner_corners.tl == 7.0 && hdr.inner_corners.tr == 7.0);
+    assert(hdr.inner_corners.br == 0.0 && hdr.inner_corners.bl == 0.0);
+}
+
+$no_alloc fn aspect_and_grid_invariants() {
+    // Isotropic scale never stretches.
+    assert(ui_geometry::uniform_scale(1.5, 1.0) == 1.0);
+    assert(ui_geometry::uniform_scale(0.8, 1.2) == 0.8);
+    assert(ui_geometry::uniform_scale(-1.0, 1.0) == 0.0);
+
+    // Hairline physical pixel width.
+    assert((ui_geometry::hairline(1.0) - 1.0).abs() < 1e-9);
+    assert((ui_geometry::hairline(2.0) - 0.5).abs() < 1e-9);
+    assert(ui_geometry::hairline(0.0) == 0.0);
+
+    // Square extraction preserves 1:1 ratio and symmetric margins.
+    wide := ui_geometry::Rect { x: 10, y: 20, w: 60, h: 24 };
+    sq := ui_geometry::square_in(wide);
+    assert(sq.w == 24 && sq.h == 24 && sq.x == 28 && sq.y == 20);
+    assert(sq.x - wide.x == (wide.x + wide.w) - (sq.x + sq.w));
+
+    // Aspect fit preserves ratio inside both landscape and portrait boxes.
+    fit_w := ui_geometry::aspect_fit(ui_geometry::Rect { x: 0, y: 0, w: 100, h: 40 }, 16, 8);
+    assert(fit_w.w == 80 && fit_w.h == 40 && fit_w.x == 10 && fit_w.y == 0);
+    fit_h := ui_geometry::aspect_fit(ui_geometry::Rect { x: 0, y: 0, w: 40, h: 100 }, 16, 8);
+    assert(fit_h.w == 40 && fit_h.h == 20 && fit_h.x == 0 && fit_h.y == 40);
+
+    // Optical vertical centering.
+    bar := ui_geometry::Rect { x: 0, y: 10, w: 120, h: 28 };
+    assert(ui_geometry::center_y(bar, 12, 0) == 18);
+    assert(ui_geometry::center_y(bar, 12, -1) == 17);
+
+    // Hit expansion grows an 18x18 visual tile symmetrically to 22x22 / 24x24.
+    btn := ui_geometry::Rect { x: 10, y: 10, w: 18, h: 18 };
+    expanded := ui_geometry::hit_expand(btn, ui_tokens::HIT_TOOL_MIN, ui_tokens::HIT_TOOL_MIN);
+    assert(expanded.x == 8 && expanded.y == 8 && expanded.w == 22 && expanded.h == 22);
+    ctrl := ui_controls::Control { bounds: btn, role: ui_controls::Role::Tool, state: ui_controls::State { .. } };
+    assert(!ui_controls::hit(ctrl, 9, 9));
+    assert(ui_controls::hit_expanded(ctrl, ui_tokens::HIT_TOOL_MIN, ui_tokens::HIT_TOOL_MIN, 9, 9));
+    assert(!ui_controls::hit_expanded(ctrl, ui_tokens::HIT_TOOL_MIN, ui_tokens::HIT_TOOL_MIN, 7, 9));
+}
+
+$no_alloc fn icon_and_dial_invariants() {
+    // Power icon must keep its gap strictly symmetric around 12 o'clock (angle 0)
+    // and balance top/bottom ink margins inside any bounding box.
+    sizes: [4]i64 = [12, 14, 16, 20];
+    for sz in sizes {
+        box := ui_geometry::Rect { x: 100, y: 50, w: sz + 8, h: sz };
+        spec := ui_geometry::power_icon(box);
+        // Horizontal center matches box center exactly.
+        assert((spec.cx - (box.x.f64() + box.w.f64() * 0.5)).abs() < 1e-9);
+        // Arc midpoint must be exact 6 o'clock (PI), so gap is centered at exact 12 o'clock (0).
+        mid_angle := 0.5 * (spec.arc_start + spec.arc_end);
+        assert((mid_angle - math::PI).abs() < 1e-9);
+        assert((spec.arc_start - ui_tokens::POWER_GAP).abs() < 1e-9);
+        assert((math::TAU - spec.arc_end - ui_tokens::POWER_GAP).abs() < 1e-9);
+        // Stem sits strictly above center inside the 12 o'clock gap and within box bounds.
+        assert(spec.stem_y0 < spec.stem_y1 && spec.stem_y1 < spec.cy);
+        top_ink := spec.stem_y0 - spec.stroke * 0.5;
+        bot_ink := spec.cy + spec.radius + spec.stroke * 0.5;
+        top_margin := top_ink - box.y.f64();
+        bot_margin := (box.y + box.h).f64() - bot_ink;
+        assert(top_margin > 0.0 && bot_margin > 0.0);
+        assert((top_margin - bot_margin).abs() < 0.35);
+    }
+
+    // Dial geometry: exact 270-degree sweep, 1:1 circular, 0.5 points straight up (12 o'clock).
+    d_box := ui_geometry::Rect { x: 20, y: 10, w: 80, h: 40 };
+    d_mid := ui_geometry::dial_geometry(d_box, 0.5);
+    assert((d_mid.cx - 60.0).abs() < 1e-9 && (d_mid.cy - 30.0).abs() < 1e-9);
+    assert((d_mid.radius - 20.0).abs() < 1e-9);
+    assert(d_mid.value_angle.abs() < 1e-9);
+    assert((d_mid.tip_x - d_mid.cx).abs() < 1e-9 && d_mid.tip_y < d_mid.cy);
+    d_min := ui_geometry::dial_geometry(d_box, 0.0);
+    d_max := ui_geometry::dial_geometry(d_box, 1.0);
+    assert((d_min.value_angle + d_max.value_angle).abs() < 1e-9);
+    assert(((d_max.value_angle - d_min.value_angle) - 1.5 * math::PI).abs() < 1e-9);
+}
+
+$no_alloc fn plate_corners_and_controls() {
+    mut s := ui_paint::surface();
+    box := ui_geometry::Rect { x: 12, y: 24, w: 140, h: 28 };
+    cases: [5]ui_geometry::Corners = [
+        ui_geometry::corners_all(0.0),
+        ui_geometry::corners_all(6.0),
+        ui_geometry::corners_top(8.0),
+        ui_geometry::corners_left(6.0),
+        ui_geometry::corners_right(6.0),
+    ];
+    scales: [4]f64 = [1.0, 1.25, 1.5, 2.0];
+    for scale in scales {
+        edge := 0.5 / scale + 0.0001;
+        for c in &cases {
+            ui_paint::plate_corners(&mut s, box, c.*, scale, 0x202830, 0x10161c);
+            v := ui_paint::vertices(&s);
+            is_sharp := c.tl == 0.0 && c.tr == 0.0 && c.br == 0.0 && c.bl == 0.0;
+            assert(v.len() == if is_sharp { 48 } else { 1152 });
+            for i in v.len() / 8 {
+                j := i * 8;
+                assert(v[j].f64() >= box.x.f64() - edge && v[j].f64() <= (box.x + box.w).f64() + edge);
+                assert(v[j + 1].f64() >= box.y.f64() - edge && v[j + 1].f64() <= (box.y + box.h).f64() + edge);
+                for k in 4 {
+                    assert(v[j + 2 + k] >= 0.0 && v[j + 2 + k] <= 1.0);
+                }
+            }
+        }
+    }
+
+    // Per-corner clamping keeps adjacent corner sum <= edge length.
+    huge := ui_geometry::Corners { tl: 40.0, tr: 40.0, br: 10.0, bl: 10.0 };
+    clamped := ui_geometry::corners_clamp(huge, 40, 20);
+    assert(clamped.tl + clamped.tr <= 40.0001);
+    assert(clamped.tl + clamped.bl <= 20.0001);
+    assert(clamped.tr + clamped.br <= 20.0001);
+
+    // Segmented strip corners: ends round cleanly, interior cells stay square.
+    c0 := ui_segments::cell_corners(4, 0, 6.0);
+    c1 := ui_segments::cell_corners(4, 1, 6.0);
+    c3 := ui_segments::cell_corners(4, 3, 6.0);
+    cs := ui_segments::cell_corners(1, 0, 6.0);
+    assert(c0.tl == 6.0 && c0.bl == 6.0 && c0.tr == 0.0 && c0.br == 0.0);
+    assert(c1.tl == 0.0 && c1.tr == 0.0 && c1.br == 0.0 && c1.bl == 0.0);
+    assert(c3.tr == 6.0 && c3.br == 6.0 && c3.tl == 0.0 && c3.bl == 0.0);
+    assert(cs.tl == 6.0 && cs.tr == 6.0 && cs.br == 6.0 && cs.bl == 6.0);
+
+    // Non-colliding tab indicator inside rounded pills clears the corner arcs.
+    pill := ui_geometry::Rect { x: 10, y: 20, w: 64, h: 24 };
+    ind := ui_controls::tab_indicator_rect(pill, 6.0, 2).expect("indicator fits");
+    assert(ind.x >= pill.x + 8 && ind.x + ind.w <= pill.x + pill.w - 8);
+    assert(ind.y + ind.h == pill.y + pill.h - 1);
+    // Narrow pill rejects colliding underline.
+    narrow := ui_geometry::Rect { x: 10, y: 20, w: 18, h: 24 };
+    assert(ui_controls::tab_indicator_rect(narrow, 6.0, 2).is_none());
+
+
+    // Exact parity between uniform plate() and plate_corners(corners_all(r)) for r >= 0.5/scale.
+    mut s_ref := ui_paint::surface();
+    ui_paint::plate(&mut s_ref, box, 6.0, 2.0, 0x202830, 0x10161c);
+    ui_paint::plate_corners(&mut s, box, ui_geometry::corners_all(6.0), 2.0, 0x202830, 0x10161c);
+    vr := ui_paint::vertices(&s_ref);
+    vc := ui_paint::vertices(&s);
+    assert(vr.len() == vc.len());
+    for i in vr.len() {
+        assert((vr[i] - vc[i]).abs() < 1e-6);
+    }
+
+    // Zero-size & invalid-scale plates emit no vertices.
+    ui_paint::plate_corners(&mut s, ui_geometry::Rect { x: 0, y: 0, w: 0, h: 10 }, ui_geometry::corners_top(6.0), 1.0, 0xffffff, 0x000000);
+    assert(ui_paint::vertices(&s).len() == 0);
+    ui_paint::plate_corners(&mut s, box, ui_geometry::corners_top(6.0), 0.0, 0xffffff, 0x000000);
+    assert(ui_paint::vertices(&s).len() == 0);
+
+    // Sharp tab indicator fills full width cleanly; disabled hit_expanded rejects clicks.
+    sharp_ind := ui_controls::tab_indicator_rect(pill, 0.0, 2).expect("sharp indicator");
+    assert(sharp_ind.x == pill.x && sharp_ind.w == pill.w && sharp_ind.y + sharp_ind.h == pill.y + pill.h);
+    dis := ui_controls::Control {
+        bounds: ui_geometry::Rect { x: 10, y: 10, w: 18, h: 18 },
+        role: ui_controls::Role::Tool,
+        state: ui_controls::State { disabled: true, .. }
+    };
+    assert(!ui_controls::hit_expanded(dis, 24, 24, 15, 15));
+
+    // WCAG relative luminance & contrast ratio.
+    assert((ui_paint::contrast_ratio(0xffffff, 0x000000) - 21.0).abs() < 0.01);
+    assert((ui_paint::contrast_ratio(0x171c21, 0x171c21) - 1.0).abs() < 1e-6);
+    assert(ui_paint::contrast_ratio(0xf2f6f9, 0x171c21) > 14.0);
+    assert(ui_paint::contrast_ratio(0x0b1015, 0x4fe3cb) > 10.0);
+}
+
+fn main() {
+    concentric_invariants();
+    aspect_and_grid_invariants();
+    icon_and_dial_invariants();
+    plate_corners_and_controls();
+}

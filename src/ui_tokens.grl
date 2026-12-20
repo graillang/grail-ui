@@ -1,0 +1,106 @@
+module ui_tokens;
+use math;
+
+// Spatial rhythm: 4 px primary grid, 2 px micro-step for hairline pairs and
+// tight optical tweaks only. See DESIGN_RULES.md.
+pub const GRID: i64 = 4;
+pub const GRID_MICRO: i64 = 2;
+
+pub const GAP_TIGHT: i64 = 2;
+pub const GAP_MICRO: i64 = 4;
+pub const GAP_COMPACT: i64 = 6;
+pub const GAP_STANDARD: i64 = 8;
+
+pub const PAD_MICRO: i64 = 4;
+pub const PAD_COMPACT: i64 = 8;
+pub const PAD_STANDARD: i64 = 12;
+pub const PAD_SHEET: i64 = 16;
+
+// Standardized control height tiers (logical px).
+pub const HEIGHT_MICRO: i64 = 18;
+pub const HEIGHT_COMPACT: i64 = 24;
+pub const HEIGHT_STANDARD: i64 = 28;
+pub const HEIGHT_DOCK: i64 = 32;
+pub const HEIGHT_HEADER: i64 = 36;
+
+// Minimum pointer hit targets (logical px), independent of smaller visual tiles.
+pub const HIT_MIN: i64 = 24;
+pub const HIT_TOOL_MIN: i64 = 22;
+
+// Integer corner-radius ladder (logical px). Subtracting a 1 px border keeps
+// inner fills on exact integers.
+pub const RADIUS_NONE: f64 = 0.0;
+pub const RADIUS_MICRO: f64 = 2.0;
+pub const RADIUS_SMALL: f64 = 4.0;
+pub const RADIUS_CONTROL: f64 = 6.0;
+pub const RADIUS_PANEL: f64 = 8.0;
+pub const RADIUS_CARD: f64 = 10.0;
+pub const RADIUS_SHEET: f64 = 12.0;
+
+// Stroke and vector icon weight ladder (logical px).
+pub const STROKE_HAIRLINE: f64 = 1.0;
+pub const STROKE_FOCUS: f64 = 2.0;
+pub const ICON_STROKE_SM: f64 = 1.5;
+pub const ICON_STROKE_MD: f64 = 1.75;
+pub const ICON_STROKE_LG: f64 = 2.0;
+
+// Compass angular convention: 0 = 12 o'clock (0, -1), +PI/2 = 3 o'clock.
+pub const ANGLE_TOP: f64 = 0.0;
+pub const DIAL_START: f64 = -2.356194490192345; // -3*PI/4 (-135 deg)
+pub const DIAL_END: f64 = 2.356194490192345;    // +3*PI/4 (+135 deg)
+pub const DIAL_SWEEP: f64 = 4.71238898038469;   //  3*PI/2 (270 deg)
+pub const POWER_GAP: f64 = 0.65;                // symmetric half-gap at 12 o'clock
+
+// Snap a logical coordinate or span to the nearest 4 px spatial grid multiple.
+$no_alloc pub fn grid_snap(v: i64) -> i64 {
+    if v >= 0 {
+        ((v + GRID / 2) / GRID) * GRID
+    } else {
+        ((v - GRID / 2) / GRID) * GRID
+    }
+}
+
+// Exact concentric corner radius: R_inner = max(0, R_outer - inset), keeping
+// sharp outer corners (<= 0) sharp.
+$no_alloc pub fn concentric_radius(outer: f64, inset: f64) -> f64 {
+    if outer <= 0.0 {
+        return 0.0;
+    }
+    (outer - inset.max(0.0)).max(0.0)
+}
+
+// Concentric corner radius with a floor R_min for nested rounded wells/controls.
+// Never exceeds the outer radius and keeps sharp outer corners sharp.
+$no_alloc pub fn concentric_radius_min(outer: f64, inset: f64, min_r: f64) -> f64 {
+    if outer <= 0.0 {
+        return 0.0;
+    }
+    floor := min_r.max(0.0).min(outer);
+    (outer - inset.max(0.0)).max(floor)
+}
+
+// Full-pill / circular radius for a box of size w x h.
+$no_alloc pub fn pill_radius(w: i64, h: i64) -> f64 {
+    w.min(h).max(0).f64() * 0.5
+}
+
+// Clamp any corner radius to the geometric half-minor-axis ceiling of w x h.
+$no_alloc pub fn clamp_radius(r: f64, w: i64, h: i64) -> f64 {
+    r.clamp(0.0, pill_radius(w, h))
+}
+
+// Uniform icon stroke width for a given even square icon box size.
+$no_alloc pub fn icon_stroke(size: i64) -> f64 {
+    if size >= 20 {
+        return ICON_STROKE_LG;
+    }
+    if size >= 16 {
+        return ICON_STROKE_MD;
+    }
+    ICON_STROKE_SM
+}
+
+// Exact 270-degree compass dial angle for a normalized value in [0, 1].
+$no_alloc pub fn dial_angle(norm: f64) -> f64 {
+    DIAL_START + DIAL_SWEEP * norm.clamp(0.0, 1.0)
+}

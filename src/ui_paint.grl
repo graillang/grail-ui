@@ -1,4 +1,5 @@
 module ui_paint;
+use math;
 use ui_geometry;
 
 // 0xRRGGBB in the host's working space. This is component interpolation,
@@ -13,6 +14,31 @@ $no_alloc pub fn mix(a: u64, b: u64, amount: f64) -> u64 {
         out = out | ((low + (high - low) * t).round().u64() << shift);
     }
     out
+}
+
+$no_alloc fn linear_channel(byte: u64) -> f64 {
+    c := (byte & 255).f64() / 255.0;
+    if c <= 0.04045 {
+        return c / 12.92;
+    }
+    ((c + 0.055) / 1.055).pow(2.4)
+}
+
+// WCAG 2.1 relative luminance for an sRGB 0xRRGGBB color in [0, 1].
+$no_alloc pub fn relative_luminance(rgb: u64) -> f64 {
+    r := linear_channel((rgb >> 16) & 255);
+    g := linear_channel((rgb >> 8) & 255);
+    b := linear_channel(rgb & 255);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+// WCAG 2.1 contrast ratio in [1, 21] between two sRGB 0xRRGGBB colors.
+$no_alloc pub fn contrast_ratio(a: u64, b: u64) -> f64 {
+    la := relative_luminance(a);
+    lb := relative_luminance(b);
+    hi := la.max(lb);
+    lo := la.min(lb);
+    (hi + 0.05) / (lo + 0.05)
 }
 
 // One untextured triangle list. Each vertex is eight f32s: logical x,y,
@@ -41,6 +67,15 @@ fn vertex(s: &mut Surface, x: f64, y: f64, color: u64, coverage: f32) {
 const DX: [16]f64 = [0.0, 0.5, 0.8660254, 1.0, 1.0, 0.8660254, 0.5, 0.0,
     0.0, -0.5, -0.8660254, -1.0, -1.0, -0.8660254, -0.5, 0.0];
 
+$no_alloc fn emit_quad(s: &mut Surface, x: f64, y: f64, w: f64, h: f64, top: u64, bottom: u64) {
+    vertex(s, x, y, top, 1.0);
+    vertex(s, x + w, y, top, 1.0);
+    vertex(s, x + w, y + h, bottom, 1.0);
+    vertex(s, x + w, y + h, bottom, 1.0);
+    vertex(s, x, y + h, bottom, 1.0);
+    vertex(s, x, y, top, 1.0);
+}
+
 // Reuse a surface by calling plate again. The half-coverage contour is the
 // supplied box. The transition at the edge is one physical pixel wide.
 $no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
@@ -52,12 +87,7 @@ $no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
     w := box.w.f64();
     h := box.h.f64();
     if radius <= 0.0 {
-        vertex(s, x, y, top, 1.0);
-        vertex(s, x + w, y, top, 1.0);
-        vertex(s, x + w, y + h, bottom, 1.0);
-        vertex(s, x + w, y + h, bottom, 1.0);
-        vertex(s, x, y + h, bottom, 1.0);
-        vertex(s, x, y, top, 1.0);
+        emit_quad(s, x, y, w, h, top, bottom);
         return;
     }
     r := radius.min(w.min(h) * 0.5);
@@ -78,6 +108,70 @@ $no_alloc pub fn plate(s: &mut Surface, box: ui_geometry::Rect, radius: f64,
         ox := cx + dx * (r + aa);
         oy := cy + dy * (r + aa);
         color := mix(top, bottom, (iy - y) / h);
+        vertex(s, x + w * 0.5, y + h * 0.5, mid, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        vertex(s, ix, iy, color, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        vertex(s, out_x, out_y, prev, 0.0);
+        vertex(s, ox, oy, color, 0.0);
+        vertex(s, ox, oy, color, 0.0);
+        vertex(s, ix, iy, color, 1.0);
+        vertex(s, prev_x, prev_y, prev, 1.0);
+        prev_x = ix;
+        prev_y = iy;
+        out_x = ox;
+        out_y = oy;
+        prev = color;
+    }
+}
+
+// Antialiased plate with independent per-corner radii (e.g., top-rounded card
+// headers, bottom-rounded footers, or segmented end-caps). Sharp corners keep
+// an exact mitered 1 physical pixel coverage fringe without pinching edges.
+$no_alloc pub fn plate_corners(s: &mut Surface, box: ui_geometry::Rect,
+    corners: ui_geometry::Corners, scale: f64, top: u64, bottom: u64) {
+    s.n = 0;
+    if box.w <= 0 || box.h <= 0 || scale <= 0.0 { return; }
+    x := box.x.f64();
+    y := box.y.f64();
+    w := box.w.f64();
+    h := box.h.f64();
+    c := ui_geometry::corners_clamp(corners, box.w, box.h);
+    if c.tl <= 0.0 && c.tr <= 0.0 && c.br <= 0.0 && c.bl <= 0.0 {
+        emit_quad(s, x, y, w, h, top, bottom);
+        return;
+    }
+    aa := (0.5 / scale).min(w.min(h) * 0.5);
+    mid := mix(top, bottom, 0.5);
+    mut prev_x := if c.tl < aa { x + aa } else { x + c.tl };
+    mut prev_y := y + aa;
+    mut out_x := if c.tl < aa { x - aa } else { x + c.tl };
+    mut out_y := y - aa;
+    mut prev := mix(top, bottom, aa / h);
+    for i in 16 {
+        rc := if i < 4 { c.tr } else if i < 8 { c.br } else if i < 12 { c.bl } else { c.tl };
+        right_side := i < 8;
+        bottom_side := i >= 4 && i < 12;
+        mut ix := 0.0;
+        mut iy := 0.0;
+        mut ox := 0.0;
+        mut oy := 0.0;
+        if rc < aa {
+            ix = if right_side { x + w - aa } else { x + aa };
+            iy = if bottom_side { y + h - aa } else { y + aa };
+            ox = if right_side { x + w + aa } else { x - aa };
+            oy = if bottom_side { y + h + aa } else { y - aa };
+        } else {
+            cx := if right_side { x + w - rc } else { x + rc };
+            cy := if bottom_side { y + h - rc } else { y + rc };
+            dx := DX[i];
+            dy := DX[(i + 12) % 16];
+            ix = cx + dx * (rc - aa);
+            iy = cy + dy * (rc - aa);
+            ox = cx + dx * (rc + aa);
+            oy = cy + dy * (rc + aa);
+        }
+        color := mix(top, bottom, ((iy - y) / h).clamp(0.0, 1.0));
         vertex(s, x + w * 0.5, y + h * 0.5, mid, 1.0);
         vertex(s, prev_x, prev_y, prev, 1.0);
         vertex(s, ix, iy, color, 1.0);

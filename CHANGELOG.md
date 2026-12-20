@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+- Added `DESIGN_RULES.md` codifying concentric corner radii, 1:1 aspect and
+  pixel-grid snapping, 4 px spatial rhythm, control height tiers, stroke and
+  contrast floors, compass icon/dial geometry, and typography rules.
+- Added `ui_tokens` with integer radius, spacing, height, stroke, icon weight,
+  and compass dial/power-gap tokens plus `$no_alloc` concentricity and grid
+  helpers (`concentric_radius`, `concentric_radius_min`, `grid_snap`,
+  `pill_radius`, `clamp_radius`, `icon_stroke`, `dial_angle`).
+- Extended `ui_geometry` with `RoundedRect`, per-corner `Corners`, paired
+  `Framed` borders (`inset_rounded`, `inset_rounded_min`, `outset_rounded`,
+  `framed`), 1:1 aspect/grid helpers (`hairline`, `uniform_scale`, `square_in`,
+  `aspect_fit`, `center_in`, `center_y`, `hit_expand`), and exact compass
+  vector specs (`power_icon`, `dial_geometry`).
+- Extended `ui_paint` with per-corner antialiased `plate_corners` and WCAG 2.1
+  `relative_luminance` / `contrast_ratio`; extended `ui_controls` with
+  `hit_expanded` and corner-clearing `tab_indicator_rect`; extended
+  `ui_segments` with `cell_corners`.
+
 - Migrated to Grail Round 2 spellings (`$copy`, `$no_alloc`);
   re-pinned `.grail-toolchain` to Grail cfbe48e11.
 - `grail-ui-text` and `grail-ui-access` migrated the same way;

@@ -1,4 +1,6 @@
 module ui_geometry;
+use math;
+use ui_tokens;
 
 // Integer edges in the host's current coordinate space. Right and bottom are exclusive.
 $copy pub struct Rect {
@@ -26,6 +28,273 @@ $no_alloc pub fn pixels(r: Rect, scale: f64) -> Rect {
         y,
         w: pixel(r.x.f64() + r.w.f64(), scale) - x,
         h: pixel(r.y.f64() + r.h.f64(), scale) - y,
+    }
+}
+
+// Exact logical thickness of one physical pixel hairline at `scale`.
+$no_alloc pub fn hairline(scale: f64) -> f64 {
+    if scale <= 0.0 {
+        return 0.0;
+    }
+    1.0 / scale
+}
+
+// Symmetric safe inset; clamps to half-width / half-height so dimensions stay >= 0.
+$no_alloc pub fn inset_rect(r: Rect, dx: i64, dy: i64) -> Rect {
+    w := r.w.max(0);
+    h := r.h.max(0);
+    ix := dx.clamp(0, w / 2);
+    iy := dy.clamp(0, h / 2);
+    Rect { x: r.x + ix, y: r.y + iy, w: w - 2 * ix, h: h - 2 * iy }
+}
+
+// Symmetric outward expansion for outside borders or hit-slop without shifting origin content.
+$no_alloc pub fn outset_rect(r: Rect, dx: i64, dy: i64) -> Rect {
+    ox := dx.max(0);
+    oy := dy.max(0);
+    Rect { x: r.x - ox, y: r.y - oy, w: r.w.max(0) + 2 * ox, h: r.h.max(0) + 2 * oy }
+}
+
+// Uniform rounded rectangle carrying its logical bounds and clamped radius.
+$copy pub struct RoundedRect {
+    pub rect: Rect,
+    pub radius: f64
+}
+
+$no_alloc pub fn rounded(rect: Rect, radius: f64) -> RoundedRect {
+    RoundedRect { rect, radius: ui_tokens::clamp_radius(radius, rect.w, rect.h) }
+}
+
+// Concentric inset of a rounded rectangle: R_inner = max(0, R_outer - max(dx, dy)),
+// clamped to the inner box's half-minor axis.
+$no_alloc pub fn inset_rounded(box: RoundedRect, dx: i64, dy: i64) -> RoundedRect {
+    inner := inset_rect(box.rect, dx, dy);
+    pad := dx.max(dy).max(0).f64();
+    r := ui_tokens::concentric_radius(box.radius, pad);
+    RoundedRect { rect: inner, radius: ui_tokens::clamp_radius(r, inner.w, inner.h) }
+}
+
+// Concentric inset preserving a minimum corner radius `min_r` for nested wells/controls.
+$no_alloc pub fn inset_rounded_min(box: RoundedRect, dx: i64, dy: i64, min_r: f64) -> RoundedRect {
+    inner := inset_rect(box.rect, dx, dy);
+    pad := dx.max(dy).max(0).f64();
+    r := ui_tokens::concentric_radius_min(box.radius, pad, min_r);
+    RoundedRect { rect: inner, radius: ui_tokens::clamp_radius(r, inner.w, inner.h) }
+}
+
+// Outward concentric border box (e.g., card selection/routing outlines that grow outward).
+$no_alloc pub fn outset_rounded(box: RoundedRect, weight: i64) -> RoundedRect {
+    w := weight.max(0);
+    outer := outset_rect(box.rect, w, w);
+    r := if box.radius > 0.0 { box.radius + w.f64() } else { 0.0 };
+    RoundedRect { rect: outer, radius: ui_tokens::clamp_radius(r, outer.w, outer.h) }
+}
+
+// Independent per-corner radii (clockwise from top-left).
+$copy pub struct Corners {
+    pub tl: f64,
+    pub tr: f64,
+    pub br: f64,
+    pub bl: f64
+}
+
+$no_alloc pub fn corners_all(r: f64) -> Corners {
+    v := r.max(0.0);
+    Corners { tl: v, tr: v, br: v, bl: v }
+}
+
+$no_alloc pub fn corners_top(r: f64) -> Corners {
+    v := r.max(0.0);
+    Corners { tl: v, tr: v, br: 0.0, bl: 0.0 }
+}
+
+$no_alloc pub fn corners_bottom(r: f64) -> Corners {
+    v := r.max(0.0);
+    Corners { tl: 0.0, tr: 0.0, br: v, bl: v }
+}
+
+$no_alloc pub fn corners_left(r: f64) -> Corners {
+    v := r.max(0.0);
+    Corners { tl: v, tr: 0.0, br: 0.0, bl: v }
+}
+
+$no_alloc pub fn corners_right(r: f64) -> Corners {
+    v := r.max(0.0);
+    Corners { tl: 0.0, tr: v, br: v, bl: 0.0 }
+}
+
+$no_alloc pub fn corners_inset(c: Corners, inset: f64) -> Corners {
+    d := inset.max(0.0);
+    Corners {
+        tl: ui_tokens::concentric_radius(c.tl, d),
+        tr: ui_tokens::concentric_radius(c.tr, d),
+        br: ui_tokens::concentric_radius(c.br, d),
+        bl: ui_tokens::concentric_radius(c.bl, d),
+    }
+}
+
+// Proportionally clamp per-corner radii so adjacent arcs never overlap on an edge.
+$no_alloc pub fn corners_clamp(c: Corners, w: i64, h: i64) -> Corners {
+    if w <= 0 || h <= 0 {
+        return Corners { tl: 0.0, tr: 0.0, br: 0.0, bl: 0.0 };
+    }
+    tl := c.tl.max(0.0);
+    tr := c.tr.max(0.0);
+    br := c.br.max(0.0);
+    bl := c.bl.max(0.0);
+    wf := w.f64();
+    hf := h.f64();
+    mut k := 1.0;
+    if tl + tr > wf && tl + tr > 0.0 { k = k.min(wf / (tl + tr)); }
+    if bl + br > wf && bl + br > 0.0 { k = k.min(wf / (bl + br)); }
+    if tl + bl > hf && tl + bl > 0.0 { k = k.min(hf / (tl + bl)); }
+    if tr + br > hf && tr + br > 0.0 { k = k.min(hf / (tr + br)); }
+    Corners { tl: tl * k, tr: tr * k, br: br * k, bl: bl * k }
+}
+
+// Paired outer rim and concentric inner fill geometry for bordered plates.
+$copy pub struct Framed {
+    pub outer: Rect,
+    pub inner: Rect,
+    pub outer_corners: Corners,
+    pub inner_corners: Corners
+}
+
+$no_alloc pub fn framed(rect: Rect, corners: Corners, border: i64) -> Framed {
+    b := border.max(0);
+    oc := corners_clamp(corners, rect.w, rect.h);
+    inner := inset_rect(rect, b, b);
+    ic := corners_clamp(corners_inset(oc, b.f64()), inner.w, inner.h);
+    Framed { outer: rect, inner, outer_corners: oc, inner_corners: ic }
+}
+
+// Strict 1:1 isotropic scale helper: prevents anisotropic chrome distortion.
+$no_alloc pub fn uniform_scale(sx: f64, sy: f64) -> f64 {
+    if sx <= 0.0 || sy <= 0.0 {
+        return 0.0;
+    }
+    sx.min(sy)
+}
+
+// Center a rectangle of size w x h inside `bounds` using integer coordinates.
+$no_alloc pub fn center_in(bounds: Rect, w: i64, h: i64) -> Rect {
+    cw := w.max(0);
+    ch := h.max(0);
+    Rect {
+        x: bounds.x + (bounds.w - cw) / 2,
+        y: bounds.y + (bounds.h - ch) / 2,
+        w: cw,
+        h: ch,
+    }
+}
+
+// Single source of truth for vertical optical centering of text or glyphs.
+$no_alloc pub fn center_y(bounds: Rect, content_h: i64, optical_dy: i64) -> i64 {
+    bounds.y + (bounds.h - content_h) / 2 + optical_dy
+}
+
+// Largest centered 1:1 square that fits inside `bounds`.
+$no_alloc pub fn square_in(bounds: Rect) -> Rect {
+    side := bounds.w.min(bounds.h).max(0);
+    center_in(bounds, side, side)
+}
+
+// Fit a `src_w : src_h` box inside `bounds` with strict 1:1 aspect preservation.
+$no_alloc pub fn aspect_fit(bounds: Rect, src_w: i64, src_h: i64) -> Rect {
+    if bounds.w <= 0 || bounds.h <= 0 || src_w <= 0 || src_h <= 0 {
+        return Rect { x: bounds.x, y: bounds.y, w: 0, h: 0 };
+    }
+    scale := (bounds.w.f64() / src_w.f64()).min(bounds.h.f64() / src_h.f64());
+    fw := (src_w.f64() * scale).round().i64().clamp(1, bounds.w);
+    fh := (src_h.f64() * scale).round().i64().clamp(1, bounds.h);
+    center_in(bounds, fw, fh)
+}
+
+// Symmetrically expand a compact visual rect to meet minimum pointer hit dimensions.
+$no_alloc pub fn hit_expand(visual: Rect, min_w: i64, min_h: i64) -> Rect {
+    w := visual.w.max(0);
+    h := visual.h.max(0);
+    tw := w.max(min_w.max(0));
+    th := h.max(min_h.max(0));
+    dx := (tw - w) / 2;
+    dy := (th - h) / 2;
+    Rect { x: visual.x - dx, y: visual.y - dy, w: tw, h: th }
+}
+
+// Exact vector geometry for a 12-o'clock-symmetric power symbol in compass angles
+// (0 = 12 o'clock, increasing clockwise).
+$copy pub struct PowerSpec {
+    pub cx: f64,
+    pub cy: f64,
+    pub radius: f64,
+    pub stroke: f64,
+    pub arc_start: f64,
+    pub arc_end: f64,
+    pub stem_y0: f64,
+    pub stem_y1: f64
+}
+
+$no_alloc pub fn power_icon(bounds: Rect) -> PowerSpec {
+    sq := square_in(bounds);
+    if sq.w <= 0 {
+        return PowerSpec {
+            cx: bounds.x.f64(), cy: bounds.y.f64(), radius: 0.0, stroke: 0.0,
+            arc_start: 0.0, arc_end: 0.0, stem_y0: bounds.y.f64(), stem_y1: bounds.y.f64()
+        };
+    }
+    side := sq.w.f64();
+    stroke := ui_tokens::icon_stroke(sq.w);
+    radius := (side * 0.34).max(2.5).min(side * 0.5 - stroke * 0.5).max(0.0);
+    cx := sq.x.f64() + side * 0.5;
+    // Slight downward optical nudge balances the protruding 12 o'clock stem.
+    cy := sq.y.f64() + side * 0.53;
+    stem_y0 := cy - radius - stroke * 0.55;
+    stem_y1 := cy - radius * 0.08;
+    PowerSpec {
+        cx,
+        cy,
+        radius,
+        stroke,
+        arc_start: ui_tokens::ANGLE_TOP + ui_tokens::POWER_GAP,
+        arc_end: ui_tokens::ANGLE_TOP + math::TAU - ui_tokens::POWER_GAP,
+        stem_y0,
+        stem_y1,
+    }
+}
+
+// Exact 1:1 circular rotary dial geometry using the 270-degree compass sweep.
+$copy pub struct DialSpec {
+    pub cx: f64,
+    pub cy: f64,
+    pub radius: f64,
+    pub start: f64,
+    pub end: f64,
+    pub value_angle: f64,
+    pub base_x: f64,
+    pub base_y: f64,
+    pub tip_x: f64,
+    pub tip_y: f64
+}
+
+$no_alloc pub fn dial_geometry(bounds: Rect, norm: f64) -> DialSpec {
+    sq := square_in(bounds);
+    cx := sq.x.f64() + sq.w.f64() * 0.5;
+    cy := sq.y.f64() + sq.h.f64() * 0.5;
+    radius := sq.w.f64() * 0.5;
+    ang := ui_tokens::dial_angle(norm);
+    sx := ang.sin();
+    sy := -ang.cos();
+    DialSpec {
+        cx,
+        cy,
+        radius,
+        start: ui_tokens::DIAL_START,
+        end: ui_tokens::DIAL_END,
+        value_angle: ang,
+        base_x: cx + sx * (radius * 0.25),
+        base_y: cy + sy * (radius * 0.25),
+        tip_x: cx + sx * (radius * 0.80),
+        tip_y: cy + sy * (radius * 0.80),
     }
 }
 

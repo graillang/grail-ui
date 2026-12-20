@@ -32,12 +32,40 @@ $no_alloc pub fn hit(c: Control, x: i64, y: i64) -> bool {
     !c.state.disabled && ui_geometry::contains(c.bounds, x, y)
 }
 
+// Hit test with symmetric minimum target expansion (e.g., 18x18 icon tile -> 22x22 hit box).
+$no_alloc pub fn hit_expanded(c: Control, min_w: i64, min_h: i64, x: i64, y: i64) -> bool {
+    !c.state.disabled && ui_geometry::contains(ui_geometry::hit_expand(c.bounds, min_w, min_h), x, y)
+}
+
 $no_alloc pub fn inset(r: ui_geometry::Rect, dx: i64, dy: i64) -> ui_geometry::Rect {
-    w := r.w.max(0);
-    h := r.h.max(0);
-    x := dx.clamp(0, w / 2);
-    y := dy.clamp(0, h / 2);
-    ui_geometry::Rect { x: r.x + x, y: r.y + y, w: w - 2 * x, h: h - 2 * y }
+    ui_geometry::inset_rect(r, dx, dy)
+}
+
+// Bottom selection bar that strictly clears rounded pill corners. Returns None
+// if the pill is too narrow to keep >= 4 px of bar clear of the corner arcs.
+$no_alloc pub fn tab_indicator_rect(
+    box: ui_geometry::Rect,
+    corner_radius: f64,
+    thickness: i64
+) -> ui_geometry::Rect? {
+    t := thickness.max(1);
+    if box.w <= 0 || box.h < t + 2 {
+        return None;
+    }
+    r := corner_radius.max(0.0).min(box.w.min(box.h).f64() * 0.5);
+    margin := if r > 0.0 { r.ceil().i64() + 2 } else { 0 };
+    bar_w := box.w - 2 * margin;
+    if bar_w < 4 {
+        return None;
+    }
+    // Keep 1 px inside the bottom edge when rounded so it never clips the rim.
+    bottom_pad: i64 = if r > 0.0 { 1 } else { 0 };
+    Some(ui_geometry::Rect {
+        x: box.x + margin,
+        y: box.y + box.h - t - bottom_pad,
+        w: bar_w,
+        h: t,
+    })
 }
 
 // label coordinates are measured by the host with the same font it draws.

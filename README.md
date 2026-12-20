@@ -14,6 +14,31 @@ not a single look or a mandatory application shell.
 [Optional Linux accessibility](access/) publishes a read-only window tree
 through AccessKit and AT-SPI. No access library is linked into the core.
 
+### Design rules and tokens
+
+See [DESIGN_RULES.md](DESIGN_RULES.md) for the mathematical industrial-design
+rules (concentric corner radii, 1:1 aspect and integer edge snapping, 4 px
+spatial rhythm, control height tiers, contrast floors, compass icon/dial
+geometry, and tabular numeric alignment).
+
+`ui_tokens` provides the integer radius ladder (`RADIUS_NONE`..`RADIUS_SHEET`),
+4 px grid and spacing constants, control height tiers, stroke/icon weights,
+compass dial/power angles, and concentric radius helpers (`concentric_radius`,
+`concentric_radius_min`, `grid_snap`, `pill_radius`, `clamp_radius`,
+`icon_stroke`, `dial_angle`).
+
+`ui_geometry` adds concentric `RoundedRect`, per-corner `Corners`, paired
+`Framed` rim/fill geometry (`inset_rounded`, `outset_rounded`, `framed`),
+1:1 aspect and optical alignment helpers (`hairline`, `uniform_scale`,
+`square_in`, `aspect_fit`, `center_in`, `center_y`, `hit_expand`), and exact
+compass specs (`power_icon` with a 12-o'clock-symmetric gap, `dial_geometry`
+with an exact 270° sweep). `ui_paint::plate_corners` renders independent
+per-corner antialiased surfaces (top-rounded card headers, segmented end-caps)
+in the existing `Surface`, and `ui_paint::contrast_ratio` checks WCAG 2.1
+contrast. `ui_controls::hit_expanded` and `tab_indicator_rect` separate hit
+expansion and non-colliding pill indicators from visual bounds, and
+`ui_segments::cell_corners` assigns outer end-cap radii to contiguous strips.
+
 ### Controls and paint
 
 Use `ui_controls::Control` with the application's role, bounds and state.

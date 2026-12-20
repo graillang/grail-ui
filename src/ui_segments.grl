@@ -53,3 +53,21 @@ $no_alloc pub fn cell(strip: Strip, index: u64) -> ui_geometry::Rect? {
 $no_alloc pub fn hit(strip: Strip, x: i64, y: i64) -> u64? {
     spaced_hit(strip, 0, x, y)
 }
+
+// Per-corner radii for a contiguous segmented row: outer ends round cleanly
+// while interior seams remain sharp (0 px).
+$no_alloc pub fn cell_corners(count: u64, index: u64, radius: f64) -> ui_geometry::Corners {
+    if count == 0 || index >= count || radius <= 0.0 {
+        return ui_geometry::corners_all(0.0);
+    }
+    if count == 1 {
+        return ui_geometry::corners_all(radius);
+    }
+    if index == 0 {
+        return ui_geometry::corners_left(radius);
+    }
+    if index == count - 1 {
+        return ui_geometry::corners_right(radius);
+    }
+    ui_geometry::corners_all(0.0)
+}
