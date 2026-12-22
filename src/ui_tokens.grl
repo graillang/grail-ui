@@ -1,5 +1,4 @@
 module ui_tokens;
-use math;
 
 // Spatial rhythm: 4 px primary grid, 2 px micro-step for hairline pairs and
 // tight optical tweaks only. See DESIGN_RULES.md.

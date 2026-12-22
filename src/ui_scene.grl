@@ -77,13 +77,13 @@ pub struct Scene {
     pub scale: f64 = 1.0,
     pub alpha_mode: AlphaMode = .Opaque,
     pub clear_color: Rgba,
-    pub base_rects: RectCmd[],
-    pub glows: GlowCmd[],
-    pub glass_groups: GlassGroup[],
-    pub glass_panels: GlassPanel[],
-    pub overlay_rects: RectCmd[],
-    pub glyphs: GlyphCmd[],
-    pub damage: ui_geometry::Rect[]
+    pub base_rects: []RectCmd,
+    pub glows: []GlowCmd,
+    pub glass_groups: []GlassGroup,
+    pub glass_panels: []GlassPanel,
+    pub overlay_rects: []RectCmd,
+    pub glyphs: []GlyphCmd,
+    pub damage: []ui_geometry::Rect
 }
 
 pub fn new(width: i64, height: i64, scale: f64, alpha_mode: AlphaMode, clear_color: Rgba) -> Scene {

@@ -1,5 +1,4 @@
 module ui_motion;
-use math;
 
 // Critical damping, expressed as distance left rather than absolute scroll
 // position. Hosts can advance a local viewport without rounding large offsets.

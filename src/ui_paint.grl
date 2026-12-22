@@ -1,5 +1,4 @@
 module ui_paint;
-use math;
 use ui_geometry;
 
 // 0xRRGGBB in the host's working space. This is component interpolation,

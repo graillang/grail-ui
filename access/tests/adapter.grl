@@ -6,14 +6,14 @@ fn main() {
     if path.len() == 0 {
         return;
     }
-    mut b := ui_access::open(&path.text()) ?? panic("missing AccessKit");
+    mut b := ui_access::open(&path.to_text_lossy()) ?? panic("missing AccessKit");
     mut activated := false;
-    for i in 80 {
+    for _i in 80 {
         if b.requested() {
             activated = true;
             assert(b.begin("Accessible window", true));
             b.item(.Button, "OK", "", false, 0.0, 0.0, 90.0, 30.0);
-            lines := [ui_access::TextRun { lengths: u8[3, 2] }, ui_access::TextRun { lengths: [] }];
+            lines := [ui_access::TextRun { lengths: []u8[3, 2] }, ui_access::TextRun { lengths: [] }];
             b.editor("Message", "日\r\n", true, 0.0, 30.0, 90.0, 60.0, &lines, 5, 3);
             b.finish();
         }

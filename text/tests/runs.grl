@@ -79,15 +79,15 @@ fn main() {
     if host::env("TEST_FRIBIDI") == "1" {
         // The second line still belongs to the RTL paragraph. Numbers stay
         // LTR, but every range indexes the original logical bytes.
-        p := ui_bidi::resolve("אב 12 A", &u64[5]).expect("FriBidi");
+        p := ui_bidi::resolve("אב 12 A", &[]u64[5]).expect("FriBidi");
         assert(p.rtl && p.lines.len() == 2 && p.lines[1].len() == 3);
         left := p.lines[1][0];
         right := p.lines[1][2];
         assert(left.start == 8 && left.end == 9 && left.level == 2);
         assert(right.start == 5 && right.end == 7 && right.level == 2);
-        assert(ui_bidi::resolve("אבג", &u64[1]).is_none());
+        assert(ui_bidi::resolve("אבג", &[]u64[1]).is_none());
         text := "Status: שלום 42";
-        wrapped := ui_bidi::resolve(text.bytes(), &u64[8]).expect("wrapped");
+        wrapped := ui_bidi::resolve(text.bytes(), &[]u64[8]).expect("wrapped");
         line := ui_type::visual_line(&font, b"", text.bytes(), regular, &wrapped.lines[1]).expect(
             "display"
         );
@@ -114,11 +114,11 @@ fn main() {
     assert(factory.left == 1 && factory.top == 10 && factory.h > factory.top);
     assert(ink(&factory) > ink(&user));
     // A missing label must not shift later results into a different column.
-    names := string["Factory", "", "User"];
+    names := []string["Factory", "", "User"];
     mut seen: u64 = 0;
     ui_type::raster_batch(&font, &names, regular, |i, result| {
         assert(i == seen);
-        if let Some(run) = result {
+        if Some(run) := result {
             assert(i != 1);
             original := if i == 0 { &factory } else { &user };
             assert(run.rgba == original.rgba && run.advance == original.advance);

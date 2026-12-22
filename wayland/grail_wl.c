@@ -1318,3 +1318,18 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
     }
     return gui_wl_poll_event(w, out);
 }
+
+/* C ABI trampolines for AccessKit functions taking 32-byte structs by value
+ * (Grail 0.9 removed `byval`; Grail passes pointers to these thin C wrappers). */
+typedef struct { double x0, y0, x1, y1; } gui_access_bounds;
+typedef struct { uint64_t anchor, start, focus, end; } gui_access_selection;
+
+void gui_access_set_bounds(void *fn, uint64_t node, const gui_access_bounds *b) {
+    if (!fn || !b) return;
+    ((void (*)(uint64_t, gui_access_bounds))fn)(node, *b);
+}
+
+void gui_access_set_text_selection(void *fn, uint64_t node, const gui_access_selection *s) {
+    if (!fn || !s) return;
+    ((void (*)(uint64_t, gui_access_selection))fn)(node, *s);
+}

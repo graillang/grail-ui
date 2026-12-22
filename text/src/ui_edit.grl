@@ -1,25 +1,25 @@
 module ui_edit;
+use mem;
 use ui_type;
-use strings;
 
-struct Revision { bytes: u8[], fixed: u64, head: u64, first: u64 }
+struct Revision { bytes: []u8, fixed: u64, head: u64, first: u64 }
 
 // Selection offsets always refer to committed bytes, even during composition.
 pub struct Editor {
-    bytes: u8[],
-    preview: u8[],
+    bytes: []u8,
+    preview: []u8,
     fixed: u64,
     head: u64,
     multiline: bool,
     // A hint only: the host clamps the visible row after reflow.
     pub first: u64 = 0,
     tracking: bool = false,
-    past: Revision[] = [],
-    future: Revision[] = []
+    past: []Revision = [],
+    future: []Revision = []
 }
 
 pub fn empty() -> Editor {
-    Editor { bytes: u8[], preview: u8[], fixed: 0, head: 0, multiline: false, .. }
+    Editor { bytes: []u8(), preview: []u8(), fixed: 0, head: 0, multiline: false, .. }
 }
 
 pub fn multiline() -> Editor {
@@ -57,8 +57,8 @@ impl Editor {
         true
     }
 
-    fn splice(&self, bytes: &[u8]) -> u8[] {
-        mut out := u8[]::with_capacity(self.bytes.len() - self.selected().len() + bytes.len());
+    fn splice(&self, bytes: &[u8]) -> []u8 {
+        mut out := []u8::with_capacity(self.bytes.len() - self.selected().len() + bytes.len());
         for b in self.bytes[..self.fixed.min(self.head)] {
             out.push(b);
         }
@@ -71,9 +71,9 @@ impl Editor {
         out
     }
 
-    pub fn display(&self) -> u8[] {
+    pub fn display(&self) -> []u8 {
         if self.preview.len() == 0 {
-            return self.text().copy();
+            return self.text().to_vec();
         }
         self.splice(self.marked())
     }
@@ -82,12 +82,12 @@ impl Editor {
         if !self.accepts(bytes) {
             return false;
         }
-        self.preview = bytes.copy();
+        self.preview = bytes.to_vec();
         true
     }
 
     pub fn cancel(&mut self) {
-        self.preview = u8[];
+        self.preview = []u8();
     }
 
     // Opt in after loading the document. Changing the baseline drops both stacks.
@@ -98,7 +98,7 @@ impl Editor {
     }
 
     fn swap(&mut self, revision: Revision) -> Revision {
-        old := Revision { bytes: (&mut self.bytes).replace(revision.bytes), fixed: self.fixed, head: self.head, first: self.first };
+        old := Revision { bytes: mem::replace(&mut (&mut self.bytes), revision.bytes), fixed: self.fixed, head: self.head, first: self.first };
         self.first = revision.first;
         self.fixed = revision.fixed;
         self.head = revision.head;
@@ -126,7 +126,7 @@ impl Editor {
         if self.tracking {
             self.future.clear();
             if self.past.len() == 32 { self.past.remove(0); }
-            self.past.push(Revision { bytes: (&mut self.bytes).replace(next), fixed, head, first: self.first });
+            self.past.push(Revision { bytes: mem::replace(&mut (&mut self.bytes), next), fixed, head, first: self.first });
         } else { self.bytes = next; }
         self.head = ui_type::edit_stop(self.text(), self.fixed.min(self.head) + bytes.len());
         self.fixed = self.head;
@@ -198,7 +198,7 @@ impl Editor {
             self.place(at, false);
             return;
         }
-        if let Some(c) = adjacent(self.text(), lines, self.head, forward) {
+        if Some(c) := adjacent(self.text(), lines, self.head, forward) {
             // A fresh edit can join adjacent glyphs into a new cluster.
             if extend && self.head == self.fixed {
                 self.fixed = if forward { c.start } else { c.end };
@@ -214,7 +214,7 @@ impl Editor {
         fixed := self.fixed;
         head := self.head;
         if self.head == self.fixed {
-            if let Some(c) = adjacent(self.text(), lines, self.head, forward) {
+            if Some(c) := adjacent(self.text(), lines, self.head, forward) {
                 self.fixed = c.start;
                 self.head = c.end;
             } else {
