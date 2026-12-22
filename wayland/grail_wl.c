@@ -420,11 +420,44 @@ static void kb_leave(void *data, struct wl_keyboard *kb, uint32_t serial, struct
     push_ev(w, &ev);
 }
 
+static uint32_t keysym_to_hid(xkb_keysym_t sym)
+{
+    if (sym >= XKB_KEY_a && sym <= XKB_KEY_z) return 4u + (uint32_t)(sym - XKB_KEY_a);
+    if (sym >= XKB_KEY_A && sym <= XKB_KEY_Z) return 4u + (uint32_t)(sym - XKB_KEY_A);
+    if (sym >= XKB_KEY_1 && sym <= XKB_KEY_9) return 30u + (uint32_t)(sym - XKB_KEY_1);
+    if (sym == XKB_KEY_0) return 39u;
+    if (sym >= XKB_KEY_F1 && sym <= XKB_KEY_F12) return 58u + (uint32_t)(sym - XKB_KEY_F1);
+    switch (sym) {
+        case XKB_KEY_Return: case XKB_KEY_KP_Enter: return 40u;
+        case XKB_KEY_Escape: return 41u;
+        case XKB_KEY_BackSpace: return 42u;
+        case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab: return 43u;
+        case XKB_KEY_space: return 44u;
+        case XKB_KEY_period: return 55u;
+        case XKB_KEY_slash: return 56u;
+        case XKB_KEY_Home: return 74u;
+        case XKB_KEY_Page_Up: return 75u;
+        case XKB_KEY_Delete: return 76u;
+        case XKB_KEY_End: return 77u;
+        case XKB_KEY_Page_Down: return 78u;
+        case XKB_KEY_Right: return 79u;
+        case XKB_KEY_Left: return 80u;
+        case XKB_KEY_Down: return 81u;
+        case XKB_KEY_Up: return 82u;
+        default: return 0u;
+    }
+}
+
 static void kb_key(void *data, struct wl_keyboard *kb, uint32_t serial, uint32_t time_ms, uint32_t key, uint32_t state)
 {
     gui_wl *w = (gui_wl *)data;
     gui_wl_event ev;
-    uint32_t hid = evdev_to_hid(key);
+    uint32_t hid = 0u;
+    if (w->xkb_state) {
+        xkb_keysym_t sym = xkb_state_key_get_one_sym(w->xkb_state, key + 8u);
+        hid = keysym_to_hid(sym);
+    }
+    if (!hid) hid = evdev_to_hid(key);
     uint32_t mods = current_mods(w);
     char utf8[64] = {0};
     int n = 0;
