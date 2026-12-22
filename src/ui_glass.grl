@@ -28,17 +28,17 @@ $copy pub struct Material {
 $no_alloc pub fn dock() -> Material {
     Material {
         tint_rgb: 0x120f12,
-        tint_alpha: 0.64,
+        tint_alpha: 0.56,
         ior: 1.50,
         bevel_px: 22.0,
         refraction_px: 20.0,
         dispersion: 0.16,
         vibrancy: 1.32,
         blur_mix: 1.0,
-        rim_strength: 0.56,
+        rim_strength: 0.52,
         sheen_alpha: 0.0,
-        shadow_px: 26.0,
-        shadow_alpha: 0.34,
+        shadow_px: 18.0,
+        shadow_alpha: 0.24,
         squircle_n: 4.0
     }
 }
@@ -47,17 +47,17 @@ $no_alloc pub fn dock() -> Material {
 $no_alloc pub fn sheet() -> Material {
     Material {
         tint_rgb: 0x141013,
-        tint_alpha: 0.70,
+        tint_alpha: 0.60,
         ior: 1.46,
-        bevel_px: 12.0,
-        refraction_px: 14.0,
+        bevel_px: 15.0,
+        refraction_px: 15.0,
         dispersion: 0.12,
-        vibrancy: 1.25,
+        vibrancy: 1.28,
         blur_mix: 1.0,
-        rim_strength: 0.32,
+        rim_strength: 0.42,
         sheen_alpha: 0.0,
-        shadow_px: 18.0,
-        shadow_alpha: 0.28,
+        shadow_px: 16.0,
+        shadow_alpha: 0.22,
         squircle_n: 4.0
     }
 }
@@ -184,12 +184,12 @@ $copy pub struct ModeColors {
 $no_alloc pub fn mode_colors(mode: Mode) -> ModeColors {
     match mode {
         .Ready => ModeColors { primary: 0xc8ccd6, secondary: 0x6f7c92, height_frac: 0.0, intensity: 0.0 },
-        .Listening => ModeColors { primary: 0xe5384f, secondary: 0x9e1f3b, height_frac: 0.20, intensity: 0.92 },
-        .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.21, intensity: 0.90 },
-        .Tool => ModeColors { primary: 0xf28c28, secondary: 0x4aa3ff, height_frac: 0.18, intensity: 0.84 },
-        .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.20, intensity: 0.88 },
-        .Approval => ModeColors { primary: 0xf0ad32, secondary: 0xc86420, height_frac: 0.22, intensity: 0.95 },
-        .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.20, intensity: 0.92 }
+        .Listening => ModeColors { primary: 0xe5384f, secondary: 0x9e1f3b, height_frac: 0.15, intensity: 0.90 },
+        .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.16, intensity: 0.88 },
+        .Tool => ModeColors { primary: 0x38bdf8, secondary: 0x2563eb, height_frac: 0.15, intensity: 0.86 },
+        .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.14, intensity: 0.84 },
+        .Approval => ModeColors { primary: 0xf0ad32, secondary: 0xc86420, height_frac: 0.16, intensity: 0.92 },
+        .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.15, intensity: 0.90 }
     }
 }
 

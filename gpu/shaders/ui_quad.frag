@@ -108,30 +108,31 @@ void main() {
         float focus_x = pr.extra.z;
         float intensity = pr.extra.w;
 
-        // Elliptical pool centered under composer, calm dark obsidian edges
+        // Elliptical aurora tightly focused under composer dock; corners return cleanly to #120f10
         float dx = local.x - focus_x;
-        float h_focus = exp(-dx * dx * 4.6);
-        float h_env = 0.07 + 0.93 * h_focus;
-        vec3 col_lin = mix(pr.bot_col.rgb, pr.top_col.rgb, clamp(0.25 + 0.75 * h_focus, 0.0, 1.0));
+        float h_focus = exp(-dx * dx * 11.5);
+        float h_env = h_focus * smoothstep(0.50, 0.20, abs(dx));
+        vec3 col_lin = mix(pr.bot_col.rgb, pr.top_col.rgb, clamp(0.30 + 0.70 * h_focus, 0.0, 1.0));
 
-        // Smooth exponential vertical rise (no muddy midtone smog)
+        // Smooth exponential vertical rise respecting hfrac (no muddy wall-to-wall wash)
         float t = clamp(from_bottom / hfrac, 0.0, 1.0);
-        float aurora = pow(1.0 - t, 2.8) * h_env * intensity * 0.24;
-        float pool = exp(-from_bottom * 14.0) * h_env * intensity * 0.22;
+        float aurora = pow(1.0 - t, 3.0) * h_env * intensity * 0.22;
+        float pool = exp(-from_bottom / max(hfrac * 0.36, 0.01)) * h_env * intensity * 0.16;
 
         // Subtle colored horizon kiss along bottom edge (tinted, NEVER white!)
         float dist_px = (pr.rect.y + pr.rect.w) - v_pos.y;
-        float edge_h = exp(-(dist_px * dist_px) / 4.5);
-        float edge_x = pow(h_focus, 1.35) * smoothstep(0.02, 0.24, local.x) * smoothstep(0.98, 0.76, local.x);
-        float horizon = edge_h * edge_x * rim_k * 0.18;
+        float edge_h = exp(-(dist_px * dist_px) / 4.0);
+        float edge_x = pow(h_focus, 1.35) * smoothstep(0.06, 0.26, local.x) * smoothstep(0.94, 0.74, local.x);
+        float horizon = edge_h * edge_x * rim_k * 0.15;
 
-        vec3 lit_lin = col_lin * (aurora + pool) + mix(col_lin, col_lin * 1.25 + vec3(0.03), 0.25) * horizon;
-        float alpha = clamp(aurora * 1.4 + pool * 1.2 + horizon * 1.5, 0.0, 0.88);
+        vec3 lit_lin = col_lin * (aurora + pool) + mix(col_lin, col_lin * 1.22 + vec3(0.025), 0.22) * horizon;
         if (pc.encode_srgb != 0u) {
+            float alpha = clamp(aurora * 1.4 + pool * 1.2 + horizon * 1.5, 0.0, 0.85);
             vec3 s = lin_to_srgb(lit_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
             o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)), alpha);
         } else {
-            o_color = vec4(max(lit_lin, vec3(0.0)), alpha);
+            // In GR_BLEND_PREMULTIPLIED (out = src.rgb + dst.rgb * (1 - src.a)), alpha = 0.0 is pure physical additive HDR light!
+            o_color = vec4(max(lit_lin, vec3(0.0)), 0.0);
         }
         return;
     }

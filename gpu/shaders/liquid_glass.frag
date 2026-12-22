@@ -129,7 +129,7 @@ void main() {
         vec3 under_lin = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[0]), clamp(uv0, 0.001, 0.999)).rgb;
         float under_luma = dot(under_lin, vec3(0.2126, 0.7152, 0.0722));
         // Soften shadow over emissive aurora light so it never cuts a dirty black soot trench
-        sh_a *= mix(1.0, 0.28, clamp(under_luma * 4.5, 0.0, 1.0));
+        sh_a *= mix(1.0, 0.06, clamp(under_luma * 8.0, 0.0, 1.0));
     }
 
     float aa = 0.7;
@@ -197,8 +197,8 @@ void main() {
 
     vec2 L1 = normalize(vec2(-0.62, -0.78));
     vec2 L2 = normalize(vec2( 0.58,  0.81));
-    float lobe_tl = pow(max(dot(n2d, L1), 0.0), 3.4);
-    float lobe_br = pow(max(dot(n2d, L2), 0.0), 3.8) * 0.48;
+    float lobe_tl = pow(max(dot(n2d, L1), 0.0), 4.8);
+    float lobe_br = pow(max(dot(n2d, L2), 0.0), 5.2) * 0.52;
 
     // Cursor-tracked specular sweep along rim
     float spec_cursor = 0.0;
@@ -213,11 +213,12 @@ void main() {
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     float fresnel = 0.03 + 0.97 * pow(1.0 - ndotv, 4.2);
 
-    // Whisper-subtle 0.045 ambient rim floor; catchlight peaks cleanly at curved corners
-    float rim_profile = 0.045 + 0.48 * lobe_tl + 0.24 * lobe_br + 0.30 * spec_cursor;
+    // Corner-weighted caustics: whisper-subtle along flat straight bars, liquid peaks at curved G2 corners
+    float corner_k = 0.42 + 1.25 * pow(clamp(2.0 * abs(n2d.x * n2d.y), 0.0, 1.0), 1.35);
+    float rim_profile = 0.024 + (0.52 * lobe_tl + 0.28 * lobe_br) * corner_k + 0.32 * spec_cursor;
 
-    // Rim color drinks from refracted edge light + subtle cool glass neutral (NO 0.85 white floor!)
-    vec3 rim_col = mix(vec3(0.68, 0.74, 0.86), bg_lin * 2.4 + vec3(0.06), 0.58);
+    // Warm champagne-alabaster specular rim coupled strongly to refracted backdrop light
+    vec3 rim_col = mix(vec3(0.84, 0.78, 0.75), bg_lin * 2.6 + vec3(0.055), 0.72);
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
         inner_lip * (lobe_tl + lobe_br * 0.8 + spec_cursor * 0.5) +
