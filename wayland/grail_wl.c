@@ -136,6 +136,17 @@ uint64_t gui_wl_ticks_ns(void)
 
 static void push_ev(gui_wl *w, const gui_wl_event *ev)
 {
+    /* Coalesce consecutive pointer-move (same button mask) and resize events in place
+     * so high-polling-rate mice never build a multi-frame backlog. */
+    if (w->ev_head != w->ev_tail &&
+        (ev->kind == GUI_WL_POINTER_MOVE || ev->kind == GUI_WL_RESIZE)) {
+        uint32_t prev = (w->ev_tail + EV_CAP - 1u) % EV_CAP;
+        if (w->evq[prev].kind == ev->kind &&
+            (ev->kind != GUI_WL_POINTER_MOVE || w->evq[prev].code == ev->code)) {
+            w->evq[prev] = *ev;
+            return;
+        }
+    }
     uint32_t next = (w->ev_tail + 1u) % EV_CAP;
     if (next == w->ev_head)
         w->ev_head = (w->ev_head + 1u) % EV_CAP; /* drop oldest */
@@ -1246,14 +1257,30 @@ static void pump_repeat(gui_wl *w)
     }
 }
 
+static void drain_wayland_nonblock(gui_wl *w)
+{
+    /* Flush any ready Wayland socket packets non-blockingly so high-Hz pointer moves
+     * always coalesce into the latest coordinates before we render the next frame. */
+    while (wl_display_prepare_read(w->display) != 0)
+        wl_display_dispatch_pending(w->display);
+    wl_display_flush(w->display);
+    struct pollfd pfd;
+    pfd.fd = wl_display_get_fd(w->display);
+    pfd.events = POLLIN;
+    pfd.revents = 0;
+    if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+        if (wl_display_read_events(w->display) == 0)
+            wl_display_dispatch_pending(w->display);
+    } else {
+        wl_display_cancel_read(w->display);
+    }
+}
+
 int gui_wl_poll_event(gui_wl *w, gui_wl_event *out)
 {
     if (!w || !out) return -1;
+    drain_wayland_nonblock(w);
     pump_repeat(w);
-    if (w->ev_head == w->ev_tail) {
-        wl_display_dispatch_pending(w->display);
-        pump_repeat(w);
-    }
     if (w->ev_head != w->ev_tail) {
         *out = w->evq[w->ev_head];
         memcpy(w->last_text, out->text, sizeof(w->last_text));
