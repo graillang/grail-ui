@@ -184,6 +184,12 @@ void main() {
         bg_lin = unpremul_lin(rg);
     }
 
+    // visible lensing: tight mip, displaced, only in the outer half of the bevel
+    float lens_z = smoothstep(0.70, 0.0, u);
+    vec2 off_l = -n2d * inv_u * inv_u * g.optics.w * 1.50 / pc.viewport;
+    vec3 tight = unpremul_lin(sample_mip_rgba(uv0 + off_l, 0.55));
+    bg_lin = mix(bg_lin, max(bg_lin * 0.85, tight), lens_z * 0.95);
+
     // Positive-only optical lensing highlight pickup right inside the curved rim
     vec3 lens_lin = bg_lin;
     if (g.optics.w > 0.05 && max_mip > 0.75 && d_px > -6.0) {
@@ -192,16 +198,19 @@ void main() {
         bg_lin += max(lens_lin - bg_lin, vec3(0.0)) * lens_w;
     }
 
-    // Soft-knee backdrop luminance compression (Apple dark glass legibility guarantee!)
+    // Compress neutral backdrop (blurred text) hard; let saturated light (aurora) through
     float bg_luma = dot(bg_lin, vec3(0.2126, 0.7152, 0.0722));
-    vec3 bg_comp = bg_lin / (1.0 + bg_luma * 2.0);
+    float bg_mx = max(bg_lin.r, max(bg_lin.g, bg_lin.b));
+    float bg_mn = min(bg_lin.r, min(bg_lin.g, bg_lin.b));
+    float bg_sat = (bg_mx - bg_mn) / max(bg_mx, 1e-4);
+    vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(14.0, 1.5, smoothstep(0.30, 0.65, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
     // Linear smoked-glass body tint (luminous frosted crystal, no flat top sheen)
     vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
 
     // Monotonic Fresnel bevel + razor-thin 1px outer catchlight (zero double-rim, zero dark trough)
-    float rim_band   = exp(-pow((d_px + 0.55) / 0.62, 2.0));
+    float rim_band   = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
     float bevel_glow = exp(min(d_px, 0.0) * 0.42) * 0.09;
 
     vec2 L1 = normalize(vec2(-0.62, -0.78));
@@ -224,13 +233,23 @@ void main() {
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     float fresnel = 0.025 + 0.975 * pow(1.0 - ndotv, 4.5);
 
-    // Corner-weighted caustics: crisp architectural lip along straight edges, liquid peaks at curved corners
-    float corner_k = 0.44 + 1.22 * pow(clamp(2.0 * abs(n2d.x * n2d.y), 0.0, 1.0), 1.35);
-    float rim_profile = 0.095 + (0.50 * lobe_tl + 0.30 * lobe_br + lobe_tr + lobe_bl) * corner_k + 0.32 * spec_cursor;
+    // One light: a broad wrap that fades along the long edge, plus a tight glint where the rim faces it
+    float a1 = max(dot(n2d, L1), 0.0);
+    float a2 = max(dot(n2d, L2), 0.0);
+    float tx = clamp((v_pos.x - g.rect.x) / g.rect.z, 0.0, 1.0);
+    float top_run = mix(1.0, 0.30, smoothstep(0.02, 0.70, tx));
+    float bot_run = mix(0.30, 1.0, smoothstep(0.30, 0.98, tx));
+    float rim_profile = 0.070
+        + pow(a1, 2.4) * 0.34 * top_run + smoothstep(0.84, 0.99, a1) * 0.58
+        + pow(a2, 2.8) * 0.30 * bot_run + smoothstep(0.84, 0.99, a2) * 0.32
+        + 0.32 * spec_cursor;
 
-    // Warm champagne-alabaster specular rim coupled to refracted light
-    vec3 rim_ref = max(bg_lin, lens_lin);
-    vec3 rim_col = mix(vec3(0.93, 0.89, 0.87), rim_ref * 2.4 + vec3(0.08), 0.46);
+    // Neutral rim that takes on the hue of coloured light just outside the glass (aurora -> bottom lip)
+    vec3 probe = unpremul_lin(sample_mip_rgba(uv0 + n2d * 14.0 / pc.viewport, 1.5));
+    float env_l = max(dot(probe, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+    float env_k = clamp(14.0 * (env_l - 0.012), 0.0, 0.85);
+    vec3 rim_col = mix(vec3(0.93, 0.89, 0.87), min(probe / env_l, vec3(3.6)) * 0.55, env_k);
+    rim_profile *= 1.0 + 5.0 * env_k * env_l;
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
         bevel_glow * (0.28 + 0.72 * (lobe_tl + lobe_br + lobe_tr * 0.6 + lobe_bl * 0.5) + 0.45 * spec_cursor) +
@@ -241,9 +260,9 @@ void main() {
     vec3 final_srgb = lin_to_srgb(final_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
     final_srgb = clamp(final_srgb, vec3(0.0), vec3(1.0));
 
-    // Keep floating glass luminous and translucent (only +0.02 alpha over canvas so it never inverts darker!)
+    // Per-material translucency bias (header -0.06 lifts cleanly off canvas; dock +0.02 stays grounded)
     float is_opaque_win = smoothstep(0.96, 0.995, bg_a);
-    float glass_a = mix(clamp(bg_a + 0.02, 0.78, 0.86), 1.0, is_opaque_win);
+    float glass_a = mix(clamp(bg_a + g.shadow.z, 0.60, 0.86), 1.0, is_opaque_win);
     vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
     o_color = mix(under_premul, glass_premul, cov);
 }

@@ -19,15 +19,16 @@ $copy pub struct Material {
     pub rim_strength: f64 = 0.64,
     pub shadow_px: f64 = 18.0,
     pub shadow_alpha: f64 = 0.24,
-    pub squircle_n: f64 = 4.0
+    pub squircle_n: f64 = 4.0,
+    pub alpha_bias: f64 = 0.0
 }
 
 // Floating composer dock or bottom action bar — luminous frosted crystal
 // that refracts the ambient bottom mode-color glow through its curved bevels.
 $no_alloc pub fn dock() -> Material {
     Material {
-        tint_rgb: 0x181418,
-        tint_alpha: 0.42,
+        tint_rgb: 0x201a20,
+        tint_alpha: 0.44,
         ior: 1.50,
         bevel_px: 22.0,
         refraction_px: 20.0,
@@ -37,15 +38,16 @@ $no_alloc pub fn dock() -> Material {
         rim_strength: 0.66,
         shadow_px: 18.0,
         shadow_alpha: 0.24,
-        squircle_n: 4.0
+        squircle_n: 4.0,
+        alpha_bias: 0.02
     }
 }
 
 // Floating header bar or side rail.
 $no_alloc pub fn sheet() -> Material {
     Material {
-        tint_rgb: 0x1d181c,
-        tint_alpha: 0.44,
+        tint_rgb: 0x272126,
+        tint_alpha: 0.60,
         ior: 1.46,
         bevel_px: 15.0,
         refraction_px: 15.0,
@@ -55,7 +57,8 @@ $no_alloc pub fn sheet() -> Material {
         rim_strength: 0.62,
         shadow_px: 16.0,
         shadow_alpha: 0.22,
-        squircle_n: 4.0
+        squircle_n: 4.0,
+        alpha_bias: -0.06
     }
 }
 
@@ -74,7 +77,8 @@ $no_alloc pub fn reduced_transparency(m: Material) -> Material {
         rim_strength: (m.rim_strength * 0.65).clamp(0.0, 1.0),
         shadow_px: m.shadow_px,
         shadow_alpha: m.shadow_alpha,
-        squircle_n: m.squircle_n
+        squircle_n: m.squircle_n,
+        alpha_bias: 0.0
     }
 }
 

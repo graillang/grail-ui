@@ -104,7 +104,6 @@ void main() {
         vec2 local = (v_pos - pr.rect.xy) / max(pr.rect.zw, vec2(1.0));
         float from_bottom = clamp(1.0 - local.y, 0.0, 1.0);
         float hfrac = max(pr.extra.x, 0.001);
-        float rim_k = pr.extra.y;
         float focus_x = pr.extra.z;
         float intensity = pr.extra.w;
 
@@ -116,24 +115,13 @@ void main() {
 
         // Smooth exponential vertical rise respecting hfrac (no muddy wall-to-wall wash)
         float t = clamp(from_bottom / hfrac, 0.0, 1.0);
-        float aurora = pow(1.0 - t, 3.0) * h_env * intensity * 0.22;
-        float pool = exp(-from_bottom / max(hfrac * 0.36, 0.01)) * h_env * intensity * 0.16;
+        float aurora = pow(1.0 - t, 3.0) * h_env * intensity * 0.130;
+        float pool = exp(-from_bottom / max(hfrac * 0.36, 0.01)) * h_env * intensity * 0.100;
+        float core = exp(-((pr.rect.y + pr.rect.w) - v_pos.y) / 7.0) * pow(h_focus, 1.5) * smoothstep(0.50, 0.20, abs(dx)) * intensity * 0.62;
 
-        // Subtle colored horizon kiss along bottom edge (tinted, NEVER white!)
-        float dist_px = (pr.rect.y + pr.rect.w) - v_pos.y;
-        float edge_h = exp(-(dist_px * dist_px) / 4.0);
-        float edge_x = pow(h_focus, 1.35) * smoothstep(0.06, 0.26, local.x) * smoothstep(0.94, 0.74, local.x);
-        float horizon = edge_h * edge_x * rim_k * 0.15;
-
-        vec3 lit_lin = col_lin * (aurora + pool) + mix(col_lin, col_lin * 1.22 + vec3(0.025), 0.22) * horizon;
-        if (pc.encode_srgb != 0u) {
-            float alpha = clamp(aurora * 1.4 + pool * 1.2 + horizon * 1.5, 0.0, 0.85);
-            vec3 s = lin_to_srgb(lit_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
-            o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)), alpha);
-        } else {
-            // In GR_BLEND_PREMULTIPLIED (out = src.rgb + dst.rgb * (1 - src.a)), alpha = 0.0 is pure physical additive HDR light!
-            o_color = vec4(max(lit_lin, vec3(0.0)), 0.0);
-        }
+        vec3 lit_lin = col_lin * (aurora + pool) + (pr.top_col.rgb * 1.05 + vec3(0.030, 0.022, 0.016)) * core;
+        // Premultiplied blend: additive light, except the hot core also covers the wallpaper so orange stays orange
+        o_color = vec4(max(lit_lin, vec3(0.0)), clamp(core * 0.55, 0.0, 0.9));
         return;
     }
 
@@ -153,7 +141,7 @@ void main() {
     if (bw > 0.01 && pr.brd_col.a > 0.001) {
         float inner_cov = 1.0 - smoothstep(-aa, aa, d + bw);
         float rim_w = clamp(1.0 - inner_cov, 0.0, 1.0);
-        float ba = pr.brd_col.a * rim_w;
+        float ba = pr.brd_col.a * rim_w * mix(1.0, 0.22, ty);
         float out_a = ba + col.a * (1.0 - ba);
         vec3 out_rgb = (out_a > 0.0001)
             ? (pr.brd_col.rgb * ba + col.rgb * col.a * (1.0 - ba)) / out_a
