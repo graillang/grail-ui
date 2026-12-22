@@ -108,13 +108,14 @@ void main() {
     // True Euclidean pixel distance — uniform rim & bevel width around all corners!
     float d_px = d_raw / max(glen_unit, 0.74);
 
-    // Dual-layer shadow (tight contact AO + wide Gaussian elevation umbra), attenuated over bright glow
+    // Directional downward drop shadow (never smudges soot around the top/side rims)
     float sh_r = max(g.shadow.x, 4.0);
-    float d_sh_ao = eval_sdf_raw(g, v_pos - vec2(0.0, 2.0)) / max(glen_unit, 0.74);
-    float d_sh_el = eval_sdf_raw(g, v_pos - vec2(0.0, sh_r * 0.30)) / max(glen_unit, 0.74);
-    float sh_ao = exp(-max(d_sh_ao, 0.0) * max(d_sh_ao, 0.0) / 14.0) * g.shadow.y * 0.75;
-    float sh_el = exp(-max(d_sh_el, 0.0) * max(d_sh_el, 0.0) / (sh_r * sh_r * 0.55)) * g.shadow.y * 0.60;
-    float sh_a = clamp(sh_ao + sh_el, 0.0, 0.65);
+    float sh_dir = mix(0.18, 1.0, smoothstep(-0.55, 0.45, n2d.y));
+    float d_sh_ao = eval_sdf_raw(g, v_pos - vec2(0.0, 3.0)) / max(glen_unit, 0.74);
+    float d_sh_el = eval_sdf_raw(g, v_pos - vec2(0.0, sh_r * 0.34)) / max(glen_unit, 0.74);
+    float sh_ao = exp(-max(d_sh_ao, 0.0) * max(d_sh_ao, 0.0) / 12.0) * g.shadow.y * 0.62 * sh_dir;
+    float sh_el = exp(-max(d_sh_el, 0.0) * max(d_sh_el, 0.0) / (sh_r * sh_r * 0.52)) * g.shadow.y * 0.52 * sh_dir;
+    float sh_a = clamp(sh_ao + sh_el, 0.0, 0.60);
 
     vec2 uv0 = v_pos / pc.viewport;
     vec4 s0_raw = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[2]), clamp(uv0, 0.001, 0.999));
@@ -155,11 +156,10 @@ void main() {
     vec2 refr_px = refr.xy * g.optics.w * (1.0 - u * u);
     vec2 base_off = refr_px / pc.viewport;
 
-    // Continuous pyramid mip transition:
-    //   Outer lip (u < 0.22): sharp-to-tight blur (wet optical lensing!)
-    //   Interior  (u > 0.35): 100% deep frost (zero sharp double-vision behind text!)
+    // Consistent frosted body mip across the entire slab (never dips to dark empty
+    // scene_tex inside the bevel!). Bright highlights at the outer lip still lens
+    // crisply via positive-only caustic pickup so edges never carve a dark inner moat.
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float mip_level = mix(0.20, max_mip, smoothstep(0.05, 0.62, u));
 
     // Edge-localized subtle prismatic RGB chromatic dispersion
     float disp = g.look.x * inv_u * inv_u;
@@ -169,19 +169,27 @@ void main() {
         vec2 off_r = base_off * (1.0 + disp * 0.55);
         vec2 off_g = base_off;
         vec2 off_b = base_off * (1.0 - disp * 0.55);
-        vec4 rg = sample_mip_rgba(uv0 + off_g, mip_level);
+        vec4 rg = sample_mip_rgba(uv0 + off_g, max_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
-        bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, mip_level)).r;
+        bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, max_mip)).r;
         bg_lin.g = unpremul_lin(rg).g;
-        bg_lin.b = unpremul_lin(sample_mip_rgba(uv0 + off_b, mip_level)).b;
+        bg_lin.b = unpremul_lin(sample_mip_rgba(uv0 + off_b, max_mip)).b;
     } else if (g.optics.w > 0.05) {
-        vec4 rg = sample_mip_rgba(uv0 + base_off, mip_level);
+        vec4 rg = sample_mip_rgba(uv0 + base_off, max_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
         bg_lin = unpremul_lin(rg);
     } else {
-        vec4 rg = sample_mip_rgba(uv0, mip_level);
+        vec4 rg = sample_mip_rgba(uv0, max_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
         bg_lin = unpremul_lin(rg);
+    }
+
+    // Positive-only optical lensing highlight pickup right inside the curved rim
+    vec3 lens_lin = bg_lin;
+    if (g.optics.w > 0.05 && max_mip > 0.75 && d_px > -6.0) {
+        lens_lin = unpremul_lin(sample_mip_rgba(uv0 + base_off, 0.75));
+        float lens_w = exp(min(d_px, 0.0) * 0.45) * 0.35;
+        bg_lin += max(lens_lin - bg_lin, vec3(0.0)) * lens_w;
     }
 
     // Soft-knee backdrop luminance compression (Apple dark glass legibility guarantee!)
@@ -192,9 +200,9 @@ void main() {
     // Linear smoked-glass body tint (luminous frosted crystal, no flat top sheen)
     vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
 
-    // Apple signature: razor-thin all-around Fresnel catchlight with primary TL/BR and soft TR/BL lobes
-    float rim_band  = exp(-pow((d_px + 0.65) / 0.60, 2.0));
-    float inner_lip = exp(-pow((d_px + 2.4) / 1.5, 2.0)) * 0.16;
+    // Monotonic Fresnel bevel + razor-thin 1px outer catchlight (zero double-rim, zero dark trough)
+    float rim_band   = exp(-pow((d_px + 0.55) / 0.62, 2.0));
+    float bevel_glow = exp(min(d_px, 0.0) * 0.42) * 0.09;
 
     vec2 L1 = normalize(vec2(-0.62, -0.78));
     vec2 L2 = normalize(vec2( 0.58,  0.81));
@@ -214,18 +222,19 @@ void main() {
     }
 
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.03 + 0.97 * pow(1.0 - ndotv, 4.2);
+    float fresnel = 0.025 + 0.975 * pow(1.0 - ndotv, 4.5);
 
     // Corner-weighted caustics: crisp architectural lip along straight edges, liquid peaks at curved corners
-    float corner_k = 0.42 + 1.25 * pow(clamp(2.0 * abs(n2d.x * n2d.y), 0.0, 1.0), 1.35);
-    float rim_profile = 0.085 + (0.52 * lobe_tl + 0.30 * lobe_br + lobe_tr + lobe_bl) * corner_k + 0.32 * spec_cursor;
+    float corner_k = 0.44 + 1.22 * pow(clamp(2.0 * abs(n2d.x * n2d.y), 0.0, 1.0), 1.35);
+    float rim_profile = 0.095 + (0.50 * lobe_tl + 0.30 * lobe_br + lobe_tr + lobe_bl) * corner_k + 0.32 * spec_cursor;
 
-    // Warm champagne-alabaster specular rim visible even over dark backdrops, coupled to refracted light
-    vec3 rim_col = mix(vec3(0.92, 0.88, 0.86), bg_lin * 2.6 + vec3(0.08), 0.48);
+    // Warm champagne-alabaster specular rim coupled to refracted light
+    vec3 rim_ref = max(bg_lin, lens_lin);
+    vec3 rim_col = mix(vec3(0.93, 0.89, 0.87), rim_ref * 2.4 + vec3(0.08), 0.46);
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
-        inner_lip * (lobe_tl + lobe_br * 0.8 + lobe_tr * 0.6 + spec_cursor * 0.5) +
-        fresnel * (0.05 + 0.16 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
+        bevel_glow * (0.28 + 0.72 * (lobe_tl + lobe_br + lobe_tr * 0.6 + lobe_bl * 0.5) + 0.45 * spec_cursor) +
+        fresnel * (0.04 + 0.14 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
     ) * g.look.w;
 
     vec3 final_lin = body_lin + caustic;
