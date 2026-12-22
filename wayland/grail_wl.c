@@ -57,6 +57,8 @@ struct gui_wl {
     struct wp_viewport *viewport;
     struct wp_cursor_shape_device_v1 *cursor_dev;
     struct zwp_text_input_v3 *text_input;
+    struct ext_background_effect_surface_v1 *bg_effect;
+    uint32_t bg_effect_caps;
 
     struct wl_keyboard *keyboard;
     struct wl_pointer *pointer;
@@ -160,6 +162,14 @@ static void update_surface_geometry(gui_wl *w)
     if (w->compositor && w->surface) {
         if (w->transparent) {
             wl_surface_set_opaque_region(w->surface, NULL);
+            if (w->bg_effect) {
+                struct wl_region *reg = wl_compositor_create_region(w->compositor);
+                if (reg) {
+                    wl_region_add(reg, 0, 0, (int32_t)w->logical_w, (int32_t)w->logical_h);
+                    ext_background_effect_surface_v1_set_blur_region(w->bg_effect, reg);
+                    wl_region_destroy(reg);
+                }
+            }
         } else {
             struct wl_region *reg = wl_compositor_create_region(w->compositor);
             if (reg) {
@@ -167,6 +177,8 @@ static void update_surface_geometry(gui_wl *w)
                 wl_surface_set_opaque_region(w->surface, reg);
                 wl_region_destroy(reg);
             }
+            if (w->bg_effect)
+                ext_background_effect_surface_v1_set_blur_region(w->bg_effect, NULL);
         }
     }
 }
@@ -193,7 +205,15 @@ static void paint_shm_first_frame(gui_wl *w, uint32_t bg_rgb)
     pix = (uint32_t *)mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (pix == MAP_FAILED) { close(fd); return; }
 
-    argb = w->transparent ? (0xe0000000u | (bg_rgb & 0x00ffffffu)) : (0xff000000u | (bg_rgb & 0x00ffffffu));
+    if (w->transparent) {
+        uint32_t a = 0xb8u;
+        uint32_t r = (((bg_rgb >> 16) & 0xffu) * a + 127u) / 255u;
+        uint32_t g = (((bg_rgb >> 8) & 0xffu) * a + 127u) / 255u;
+        uint32_t b = ((bg_rgb & 0xffu) * a + 127u) / 255u;
+        argb = (a << 24) | (r << 16) | (g << 8) | b;
+    } else {
+        argb = 0xff000000u | (bg_rgb & 0x00ffffffu);
+    }
     for (i = 0; i < w->pixel_w * w->pixel_h; ++i)
         pix[i] = argb;
     munmap(pix, size);
@@ -886,6 +906,16 @@ static void seat_name(void *d, struct wl_seat *s, const char *n) { (void)d; (voi
 static const struct wl_seat_listener seat_listener = { .capabilities = seat_caps, .name = seat_name };
 
 /* ---- wl_registry ---- */
+static void bg_effect_caps_cb(void *data, struct ext_background_effect_manager_v1 *mgr, uint32_t caps)
+{
+    gui_wl *w = (gui_wl *)data;
+    (void)mgr;
+    w->bg_effect_caps = caps;
+}
+static const struct ext_background_effect_manager_v1_listener bg_effect_mgr_listener = {
+    .capabilities = bg_effect_caps_cb,
+};
+
 static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const char *iface, uint32_t ver)
 {
     gui_wl *w = (gui_wl *)data;
@@ -912,6 +942,7 @@ static void reg_global(void *data, struct wl_registry *reg, uint32_t name, const
         w->dmabuf = (struct zwp_linux_dmabuf_v1 *)wl_registry_bind(reg, name, &zwp_linux_dmabuf_v1_interface, 4);
     } else if (strcmp(iface, ext_background_effect_manager_v1_interface.name) == 0) {
         w->bg_effect_mgr = (struct ext_background_effect_manager_v1 *)wl_registry_bind(reg, name, &ext_background_effect_manager_v1_interface, 1);
+        ext_background_effect_manager_v1_add_listener(w->bg_effect_mgr, &bg_effect_mgr_listener, w);
     } else if (strcmp(iface, wl_seat_interface.name) == 0 && !w->seat) {
         w->seat = (struct wl_seat *)wl_registry_bind(reg, name, &wl_seat_interface, ver < 8u ? ver : 8u);
         wl_seat_add_listener(w->seat, &seat_listener, w);
@@ -965,6 +996,8 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
     }
     if (w->viewporter)
         w->viewport = wp_viewporter_get_viewport(w->viewporter, w->surface);
+    if (w->bg_effect_mgr)
+        w->bg_effect = ext_background_effect_manager_v1_get_background_effect(w->bg_effect_mgr, w->surface);
 
     w->xdg_surf = xdg_wm_base_get_xdg_surface(w->wm_base, w->surface);
     xdg_surface_add_listener(w->xdg_surf, &xdg_surf_listener, w);
@@ -1007,9 +1040,11 @@ void gui_wl_close(gui_wl *w)
     if (w->deco) zxdg_toplevel_decoration_v1_destroy(w->deco);
     if (w->toplevel) xdg_toplevel_destroy(w->toplevel);
     if (w->xdg_surf) xdg_surface_destroy(w->xdg_surf);
+    if (w->bg_effect) ext_background_effect_surface_v1_destroy(w->bg_effect);
     if (w->viewport) wp_viewport_destroy(w->viewport);
     if (w->frac_scale) wp_fractional_scale_v1_destroy(w->frac_scale);
     if (w->surface) wl_surface_destroy(w->surface);
+    if (w->bg_effect_mgr) ext_background_effect_manager_v1_destroy(w->bg_effect_mgr);
     if (w->dmabuf_fb) zwp_linux_dmabuf_feedback_v1_destroy(w->dmabuf_fb);
     if (w->keyboard) wl_keyboard_destroy(w->keyboard);
     if (w->pointer) wl_pointer_destroy(w->pointer);
@@ -1121,6 +1156,7 @@ void gui_wl_set_transparent(gui_wl *w, int transparent)
     if (!w) return;
     w->transparent = transparent ? 1 : 0;
     update_surface_geometry(w);
+    if (w->surface) wl_surface_commit(w->surface);
 }
 
 void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape)

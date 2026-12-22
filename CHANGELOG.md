@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Wired Wayland `ext-background-effect-v1` blur regions in `wayland/grail_wl.c` (with premultiplied `wl_shm` first-frame alpha) and updated `gpu/shaders/liquid_glass.frag` + `gpu/grail_ui_vk.c` to un-premultiply `scene_tex` and preserve translucent panel alpha over compositor-blurred windows.
+
 - Added Apple Liquid Glass optical stack and pure native Wayland platform layer:
   - `src/ui_glass.grl`: `$no_alloc` optical glass material presets (`dock`, `sheet`, `card`, `pill`, `overlay`, `reduced_transparency`), WCAG 2.1 `adapt_tint` contrast solver, and harmonized linear-safe mode glow palettes (`Mode`, `ModeColors`, `ModeGlow`).
   - `src/ui_scene.grl`: `$no_alloc` GPU Scene IR (`AlphaMode`, `RectCmd`, `GlowCmd`, `GlassPanel`, `GlassGroup`, `GlyphCmd`, `Scene`).

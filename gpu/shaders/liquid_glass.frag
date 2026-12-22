@@ -79,17 +79,21 @@ float eval_sdf_raw(GlassInst g, vec2 p) {
 
 // Multi-mip backdrop sampler: never mixes sharp + heavy blur (zero double-vision ghosting!).
 // level in [0, 2]: 0 = sharp scene_tex (lens edge), 1 = tight blur (~5px), 2 = deep frost (~26px)
-vec3 sample_mip_lin(vec2 uv, float level) {
+vec4 sample_mip_rgba(vec2 uv, float level) {
     vec2 cuv = clamp(uv, vec2(0.001), vec2(0.999));
     if (level <= 1.0) {
-        vec3 s0 = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[0]), cuv).rgb;
-        vec3 s1 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_tight_tex)], g_samplers[0]), cuv).rgb;
+        vec4 s0 = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[0]), cuv);
+        vec4 s1 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_tight_tex)], g_samplers[0]), cuv);
         return mix(s0, s1, clamp(level, 0.0, 1.0));
     } else {
-        vec3 s1 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_tight_tex)], g_samplers[0]), cuv).rgb;
-        vec3 s2 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_frost_tex)], g_samplers[0]), cuv).rgb;
+        vec4 s1 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_tight_tex)], g_samplers[0]), cuv);
+        vec4 s2 = texture(sampler2D(g_textures[nonuniformEXT(pc.blur_frost_tex)], g_samplers[0]), cuv);
         return mix(s1, s2, clamp(level - 1.0, 0.0, 1.0));
     }
+}
+
+vec3 unpremul_lin(vec4 rgba) {
+    return (rgba.a > 1e-4) ? (rgba.rgb / rgba.a) : vec3(0.0);
 }
 
 vec3 apply_vibrancy_lin(vec3 col, float sat_boost) {
@@ -125,8 +129,9 @@ void main() {
     float sh_a = clamp(sh_ao + sh_el, 0.0, 0.65);
 
     vec2 uv0 = v_pos / pc.viewport;
+    vec4 s0_raw = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[2]), clamp(uv0, 0.001, 0.999));
     if (sh_a > 0.002 && d_px > -1.0) {
-        vec3 under_lin = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[0]), clamp(uv0, 0.001, 0.999)).rgb;
+        vec3 under_lin = unpremul_lin(s0_raw);
         float under_luma = dot(under_lin, vec3(0.2126, 0.7152, 0.0722));
         // Soften shadow over emissive aurora light so it never cuts a dirty black soot trench
         sh_a *= mix(1.0, 0.06, clamp(under_luma * 8.0, 0.0, 1.0));
@@ -134,9 +139,15 @@ void main() {
 
     float aa = 0.7;
     float cov = 1.0 - smoothstep(-aa, aa, d_px);
+    if (cov <= 0.001 && sh_a <= 0.002) discard;
+
+    float da = clamp(s0_raw.a, 0.0, 1.0);
+    vec3 ds = (da > 1e-4) ? lin_to_srgb(s0_raw.rgb / da) : vec3(0.0);
+    ds = clamp(ds + ign_dither(gl_FragCoord.xy) / 255.0, vec3(0.0), vec3(1.0));
+    vec4 dst_premul = vec4(ds * da, da);
+    vec4 under_premul = vec4(dst_premul.rgb * (1.0 - sh_a), clamp(sh_a + dst_premul.a * (1.0 - sh_a), 0.0, 1.0));
     if (cov <= 0.001) {
-        if (sh_a <= 0.002) discard;
-        o_color = vec4(0.0, 0.0, 0.0, sh_a);
+        o_color = under_premul;
         return;
     }
 
@@ -165,17 +176,24 @@ void main() {
     // Edge-localized subtle prismatic RGB chromatic dispersion
     float disp = g.look.x * inv_u * inv_u;
     vec3 bg_lin;
+    float bg_a;
     if (g.optics.w > 0.05 && disp > 0.002) {
         vec2 off_r = base_off * (1.0 + disp * 0.55);
         vec2 off_g = base_off;
         vec2 off_b = base_off * (1.0 - disp * 0.55);
-        bg_lin.r = sample_mip_lin(uv0 + off_r, mip_level).r;
-        bg_lin.g = sample_mip_lin(uv0 + off_g, mip_level).g;
-        bg_lin.b = sample_mip_lin(uv0 + off_b, mip_level).b;
+        vec4 rg = sample_mip_rgba(uv0 + off_g, mip_level);
+        bg_a = clamp(rg.a, 0.0, 1.0);
+        bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, mip_level)).r;
+        bg_lin.g = unpremul_lin(rg).g;
+        bg_lin.b = unpremul_lin(sample_mip_rgba(uv0 + off_b, mip_level)).b;
     } else if (g.optics.w > 0.05) {
-        bg_lin = sample_mip_lin(uv0 + base_off, mip_level);
+        vec4 rg = sample_mip_rgba(uv0 + base_off, mip_level);
+        bg_a = clamp(rg.a, 0.0, 1.0);
+        bg_lin = unpremul_lin(rg);
     } else {
-        bg_lin = sample_mip_lin(uv0, mip_level);
+        vec4 rg = sample_mip_rgba(uv0, mip_level);
+        bg_a = clamp(rg.a, 0.0, 1.0);
+        bg_lin = unpremul_lin(rg);
     }
 
     // Soft-knee backdrop luminance compression (Apple dark glass legibility guarantee!)
@@ -229,6 +247,9 @@ void main() {
     vec3 final_srgb = lin_to_srgb(final_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
     final_srgb = clamp(final_srgb, vec3(0.0), vec3(1.0));
 
-    float out_a = cov + sh_a * (1.0 - cov);
-    o_color = vec4(final_srgb * cov, out_a);
+    // Preserve compositor translucency inside glass panels on translucent windows (no opaque sticker slabs!)
+    float is_opaque_win = smoothstep(0.96, 0.995, bg_a);
+    float glass_a = mix(clamp(bg_a + 0.11, 0.76, 0.90), 1.0, is_opaque_win);
+    vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
+    o_color = mix(under_premul, glass_premul, cov);
 }

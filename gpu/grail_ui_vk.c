@@ -351,7 +351,7 @@ static int init_common(gui_vk *r)
     r->pipe_kawase_down = create_gfx_pipe(r->device, sh_full_vs, sh_kdown_fs, GR_FORMAT_R16G16B16A16_FLOAT, GR_BLEND_OPAQUE, "kawase_down");
     r->pipe_kawase_up   = create_gfx_pipe(r->device, sh_full_vs, sh_kup_fs, GR_FORMAT_R16G16B16A16_FLOAT, GR_BLEND_OPAQUE, "kawase_up");
     r->pipe_blit_swap   = create_gfx_pipe(r->device, sh_full_vs, sh_blit_fs, r->swap_format, GR_BLEND_OPAQUE, "blit_swap");
-    r->pipe_glass_swap  = create_gfx_pipe(r->device, sh_glass_vs, sh_glass_fs, r->swap_format, GR_BLEND_PREMULTIPLIED, "glass_swap");
+    r->pipe_glass_swap  = create_gfx_pipe(r->device, sh_glass_vs, sh_glass_fs, r->swap_format, GR_BLEND_OPAQUE, "glass_swap");
     if (!r->pipe_quad_scene || !r->pipe_quad_swap || !r->pipe_kawase_down || !r->pipe_kawase_up || !r->pipe_blit_swap || !r->pipe_glass_swap)
         return -1;
 
