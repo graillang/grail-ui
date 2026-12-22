@@ -1,0 +1,958 @@
+/* grail_ui_vk.c - Apple Liquid Glass GPU renderer over the frozen grail/graphics RHI subset. */
+#define _POSIX_C_SOURCE 200809L
+#include "grail_ui_vk.h"
+#include "grail_ui_shaders_gen.h"
+
+#include "grail/grail_abi.h"
+#include "grail/grail_bindless.h"
+#include "grail/grail_rhi.h"
+#include "grail/grail_shader.h"
+
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <math.h>
+#include <sys/sysmacros.h>
+
+#define GUI_MAX_PRIMS   32768u
+#define GUI_MAX_GLASS   256u
+#define GUI_MAX_DAMAGE  32u
+#define GUI_MAX_TEX     2048u
+
+typedef struct gpu_prim {
+    float rect[4];
+    float clip[4];
+    float uv[4];
+    float top_col[4];
+    float bot_col[4];
+    float brd_col[4];
+    float params[4];
+    float extra[4];
+} gpu_prim;
+
+typedef struct gpu_glass {
+    float rect[4];
+    float clip[4];
+    float tint[4];
+    float optics[4];
+    float look[4];
+    float shadow[4];
+    float light[4];
+    float partner[4];
+} gpu_glass;
+
+typedef struct tex_slot {
+    gr_handle tex;
+    gr_handle view;
+    uint32_t bindless;
+    uint32_t w, h;
+    int live;
+} tex_slot;
+
+struct gui_vk {
+    gr_handle device;
+    gr_handle queue;
+    gr_handle swapchain;
+    gr_handle cmd_pool;
+    gr_handle cmd;
+    gr_format swap_format;
+    uint32_t width, height;
+    int headless;
+    char device_name[128];
+
+    /* Offscreen targets: linear HDR scene (RGBA16F) + 4-level Dual-Kawase pyramid + tight blur */
+    gr_handle scene_tex, scene_view;
+    uint32_t scene_slot;
+    gr_handle blur_tight_tex, blur_tight_view;
+    uint32_t blur_tight_slot;
+    gr_handle blur_tex[4], blur_view[4];
+    uint32_t blur_slot[4];
+    uint32_t blur_w[4], blur_h[4];
+    gr_handle out_tex, out_view; /* headless only */
+    int targets_initialized;
+
+    /* Pipelines */
+    gr_handle pipe_quad_scene;
+    gr_handle pipe_quad_swap;
+    gr_handle pipe_kawase_down;
+    gr_handle pipe_kawase_up;
+    gr_handle pipe_blit_swap;
+    gr_handle pipe_glass_swap;
+
+    /* Persistent mapped storage buffers (base prims, overlay prims, glass panels) */
+    gr_handle base_buf, over_buf, glass_buf;
+    gpu_prim *base_ptr;
+    gpu_prim *over_ptr;
+    gpu_glass *glass_ptr;
+    uint32_t base_slot, over_slot, glass_slot;
+
+    uint32_t base_count, over_count, glass_count;
+    float clear[4];
+    gr_damage_rect damage[GUI_MAX_DAMAGE];
+    uint32_t damage_count;
+    uint64_t last_submit;
+
+    tex_slot textures[GUI_MAX_TEX];
+};
+
+static gr_str s_str(const char *s)
+{
+    gr_str out;
+    out.data = s;
+    out.len = s ? strlen(s) : 0;
+    return out;
+}
+
+static float srgb_ch_to_lin(float c)
+{
+    return (c <= 0.04045f) ? (c / 12.92f) : powf((c + 0.055f) / 1.055f, 2.4f);
+}
+
+static void rgb_to_f(uint32_t rgb, float out[3])
+{
+    out[0] = srgb_ch_to_lin((float)((rgb >> 16) & 255u) / 255.0f);
+    out[1] = srgb_ch_to_lin((float)((rgb >> 8) & 255u) / 255.0f);
+    out[2] = srgb_ch_to_lin((float)(rgb & 255u) / 255.0f);
+}
+
+/* Pre-instance Vulkan ICD narrowing matching Linux DRM dev_t (from linux-dmabuf-v1). */
+void gui_vk_select_icd_for_drm(uint64_t drm_dev)
+{
+    unsigned int maj, min_num;
+    char sys_path[128], buf[64];
+    FILE *f;
+    unsigned int vendor = 0;
+    const char *needle = NULL;
+    DIR *dir;
+    struct dirent *ent;
+    char chosen[512] = {0};
+
+    if (drm_dev == 0 || getenv("VK_DRIVER_FILES") || getenv("VK_ICD_FILENAMES"))
+        return;
+
+    maj = major((dev_t)drm_dev);
+    min_num = minor((dev_t)drm_dev);
+    snprintf(sys_path, sizeof(sys_path), "/sys/dev/char/%u:%u/device/vendor", maj, min_num);
+    f = fopen(sys_path, "r");
+    if (!f)
+        return;
+    if (fgets(buf, sizeof(buf), f))
+        sscanf(buf, "%x", &vendor);
+    fclose(f);
+
+    if (vendor == 0x8086u) needle = "intel_icd";
+    else if (vendor == 0x10deu) needle = "nvidia_icd";
+    else if (vendor == 0x1002u) needle = "radeon_icd";
+    else return;
+
+    dir = opendir("/usr/share/vulkan/icd.d");
+    if (!dir)
+        return;
+    while ((ent = readdir(dir)) != NULL) {
+        if (strstr(ent->d_name, needle) && strstr(ent->d_name, ".json")) {
+            /* Prefer x86_64 on 64-bit hosts if multiple exist. */
+            if (chosen[0] == '\0' || strstr(ent->d_name, "x86_64"))
+                snprintf(chosen, sizeof(chosen), "/usr/share/vulkan/icd.d/%s", ent->d_name);
+        }
+    }
+    closedir(dir);
+    if (chosen[0] != '\0')
+        setenv("VK_DRIVER_FILES", chosen, 0);
+}
+
+static gr_handle create_shader_blob(gr_handle dev, const unsigned char *spv, size_t spv_len,
+                                    const unsigned char *refl, size_t refl_len, const char *name)
+{
+    gr_shader_desc sd;
+    gr_handle sh = GR_NULL_HANDLE;
+    memset(&sd, 0, sizeof(sd));
+    sd.head.size = sizeof(sd);
+    sd.reflection_blob.data = refl;
+    sd.reflection_blob.len = refl_len;
+    sd.spirv.data = spv;
+    sd.spirv.len = spv_len;
+    sd.name = s_str(name);
+    if (gr_shader_create(dev, &sd, &sh) != GR_OK)
+        return GR_NULL_HANDLE;
+    return sh;
+}
+
+static gr_handle create_gfx_pipe(gr_handle dev, gr_handle vs, gr_handle fs,
+                                 gr_format fmt, gr_blend_mode blend_mode, const char *name)
+{
+    gr_pipeline_desc pd;
+    gr_handle pipe = GR_NULL_HANDLE;
+    memset(&pd, 0, sizeof(pd));
+    pd.head.size = sizeof(pd);
+    pd.name = s_str(name);
+    pd.shaders[GR_SHADER_STAGE_VERTEX] = vs;
+    pd.shaders[GR_SHADER_STAGE_FRAGMENT] = fs;
+    pd.color_formats = &fmt;
+    pd.color_count = 1;
+    pd.blend = &blend_mode;
+    pd.topology = GR_TOPOLOGY_TRIANGLE_LIST;
+    pd.cull = GR_CULL_NONE;
+    pd.front_face_ccw = 1;
+    pd.samples = GR_SAMPLES_1;
+    if (gr_pipeline_create(dev, &pd, &pipe) != GR_OK)
+        return GR_NULL_HANDLE;
+    return pipe;
+}
+
+static int create_rt(gui_vk *r, uint32_t w, uint32_t h, gr_format fmt, uint32_t extra_usage,
+                     const char *name, gr_handle *out_tex, gr_handle *out_view, uint32_t *out_slot)
+{
+    gr_texture_desc td;
+    gr_texture_view_desc vd;
+    if (w < 1u) w = 1u;
+    if (h < 1u) h = 1u;
+    memset(&td, 0, sizeof(td));
+    td.head.size = sizeof(td);
+    td.type = GR_TEXTURE_2D;
+    td.format = fmt;
+    td.width = w;
+    td.height = h;
+    td.depth = 1;
+    td.mip_levels = 1;
+    td.array_layers = 1;
+    td.samples = GR_SAMPLES_1;
+    td.usage = GR_TEXTURE_USAGE_COLOR_ATTACHMENT | GR_TEXTURE_USAGE_SAMPLED | extra_usage;
+    td.name = s_str(name);
+    if (gr_texture_create(r->device, &td, out_tex) != GR_OK)
+        return -1;
+
+    memset(&vd, 0, sizeof(vd));
+    vd.head.size = sizeof(vd);
+    vd.texture = *out_tex;
+    vd.type = GR_VIEW_2D;
+    vd.format = fmt;
+    vd.mip_count = 1;
+    vd.layer_count = 1;
+    vd.name = s_str(name);
+    if (gr_texture_view_create(r->device, &vd, out_view) != GR_OK)
+        return -1;
+    if (out_slot) {
+        *out_slot = gr_texture_view_bindless_sampled(*out_view);
+        if (*out_slot == GR_BINDLESS_INDEX_NONE)
+            return -1;
+    }
+    return 0;
+}
+
+static void retire_targets(gui_vk *r)
+{
+    uint64_t after = r->last_submit;
+    int i;
+    if (r->scene_view) { gr_device_retire(r->device, r->scene_view, after); r->scene_view = 0; }
+    if (r->scene_tex)  { gr_device_retire(r->device, r->scene_tex, after);  r->scene_tex = 0; }
+    if (r->blur_tight_view) { gr_device_retire(r->device, r->blur_tight_view, after); r->blur_tight_view = 0; }
+    if (r->blur_tight_tex)  { gr_device_retire(r->device, r->blur_tight_tex, after);  r->blur_tight_tex = 0; }
+    for (i = 0; i < 4; ++i) {
+        if (r->blur_view[i]) { gr_device_retire(r->device, r->blur_view[i], after); r->blur_view[i] = 0; }
+        if (r->blur_tex[i])  { gr_device_retire(r->device, r->blur_tex[i], after);  r->blur_tex[i] = 0; }
+    }
+    if (r->out_view) { gr_device_retire(r->device, r->out_view, after); r->out_view = 0; }
+    if (r->out_tex)  { gr_device_retire(r->device, r->out_tex, after);  r->out_tex = 0; }
+    r->targets_initialized = 0;
+}
+
+static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
+{
+    uint32_t bw, bh;
+    int i;
+    gr_device_wait_idle(r->device);
+    retire_targets(r);
+    gr_device_collect(r->device);
+
+    if (w < 1u) w = 1u;
+    if (h < 1u) h = 1u;
+    r->width = w;
+    r->height = h;
+
+    if (create_rt(r, w, h, GR_FORMAT_R16G16B16A16_FLOAT, 0, "ui_scene_hdr",
+                  &r->scene_tex, &r->scene_view, &r->scene_slot) != 0)
+        return -1;
+
+    bw = (w + 1u) / 2u;
+    bh = (h + 1u) / 2u;
+    if (bw < 1u) bw = 1u;
+    if (bh < 1u) bh = 1u;
+    if (create_rt(r, bw, bh, GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_tight",
+                  &r->blur_tight_tex, &r->blur_tight_view, &r->blur_tight_slot) != 0)
+        return -1;
+    for (i = 0; i < 4; ++i) {
+        static const char *names[4] = { "blur_half", "blur_quarter", "blur_eighth", "blur_sixteenth" };
+        if (bw < 1u) bw = 1u;
+        if (bh < 1u) bh = 1u;
+        r->blur_w[i] = bw;
+        r->blur_h[i] = bh;
+        if (create_rt(r, bw, bh, GR_FORMAT_R16G16B16A16_FLOAT, 0, names[i],
+                      &r->blur_tex[i], &r->blur_view[i], &r->blur_slot[i]) != 0)
+            return -1;
+        bw = (bw + 1u) / 2u;
+        bh = (bh + 1u) / 2u;
+    }
+
+    if (r->headless) {
+        if (create_rt(r, w, h, GR_FORMAT_R8G8B8A8_UNORM, GR_TEXTURE_USAGE_TRANSFER_SRC, "headless_out",
+                      &r->out_tex, &r->out_view, NULL) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+static int init_common(gui_vk *r)
+{
+    gr_device_caps caps;
+    gr_cmd_pool_desc cpd;
+    gr_cmd_alloc_info cai;
+    gr_buffer_desc bd;
+    gr_handle sh_full_vs, sh_quad_vs, sh_quad_fs, sh_kdown_fs, sh_kup_fs, sh_blit_fs, sh_glass_vs, sh_glass_fs;
+    double commit_s = 0.0;
+
+    memset(&caps, 0, sizeof(caps));
+    caps.head.size = sizeof(caps);
+    if (gr_device_get_caps(r->device, &caps) == GR_OK)
+        snprintf(r->device_name, sizeof(r->device_name), "%s", caps.device_name);
+
+    if (gr_device_queue(r->device, GR_QUEUE_GRAPHICS, &r->queue) != GR_OK)
+        return -1;
+
+    memset(&cpd, 0, sizeof(cpd));
+    cpd.head.size = sizeof(cpd);
+    cpd.queue = GR_QUEUE_GRAPHICS;
+    if (gr_cmd_pool_create(r->device, &cpd, &r->cmd_pool) != GR_OK)
+        return -1;
+
+    memset(&cai, 0, sizeof(cai));
+    cai.head.size = sizeof(cai);
+    cai.pool = r->cmd_pool;
+    cai.name = s_str("ui_cmd");
+    if (gr_cmd_alloc(&cai, &r->cmd) != GR_OK)
+        return -1;
+
+    /* Create shaders */
+    sh_full_vs  = create_shader_blob(r->device, k_fullscreen_vs_spv, sizeof(k_fullscreen_vs_spv), k_fullscreen_vs_refl, sizeof(k_fullscreen_vs_refl), "fullscreen_vs");
+    sh_quad_vs  = create_shader_blob(r->device, k_ui_quad_vs_spv, sizeof(k_ui_quad_vs_spv), k_ui_quad_vs_refl, sizeof(k_ui_quad_vs_refl), "ui_quad_vs");
+    sh_quad_fs  = create_shader_blob(r->device, k_ui_quad_fs_spv, sizeof(k_ui_quad_fs_spv), k_ui_quad_fs_refl, sizeof(k_ui_quad_fs_refl), "ui_quad_fs");
+    sh_kdown_fs = create_shader_blob(r->device, k_kawase_down_fs_spv, sizeof(k_kawase_down_fs_spv), k_kawase_down_fs_refl, sizeof(k_kawase_down_fs_refl), "kawase_down_fs");
+    sh_kup_fs   = create_shader_blob(r->device, k_kawase_up_fs_spv, sizeof(k_kawase_up_fs_spv), k_kawase_up_fs_refl, sizeof(k_kawase_up_fs_refl), "kawase_up_fs");
+    sh_blit_fs  = create_shader_blob(r->device, k_blit_fs_spv, sizeof(k_blit_fs_spv), k_blit_fs_refl, sizeof(k_blit_fs_refl), "blit_fs");
+    sh_glass_vs = create_shader_blob(r->device, k_liquid_glass_vs_spv, sizeof(k_liquid_glass_vs_spv), k_liquid_glass_vs_refl, sizeof(k_liquid_glass_vs_refl), "liquid_glass_vs");
+    sh_glass_fs = create_shader_blob(r->device, k_liquid_glass_fs_spv, sizeof(k_liquid_glass_fs_spv), k_liquid_glass_fs_refl, sizeof(k_liquid_glass_fs_refl), "liquid_glass_fs");
+    if (!sh_full_vs || !sh_quad_vs || !sh_quad_fs || !sh_kdown_fs || !sh_kup_fs || !sh_blit_fs || !sh_glass_vs || !sh_glass_fs)
+        return -1;
+
+    /* Create the 6 UI pipelines */
+    r->pipe_quad_scene  = create_gfx_pipe(r->device, sh_quad_vs, sh_quad_fs, GR_FORMAT_R16G16B16A16_FLOAT, GR_BLEND_PREMULTIPLIED, "quad_scene");
+    r->pipe_quad_swap   = create_gfx_pipe(r->device, sh_quad_vs, sh_quad_fs, r->swap_format, GR_BLEND_PREMULTIPLIED, "quad_swap");
+    r->pipe_kawase_down = create_gfx_pipe(r->device, sh_full_vs, sh_kdown_fs, GR_FORMAT_R16G16B16A16_FLOAT, GR_BLEND_OPAQUE, "kawase_down");
+    r->pipe_kawase_up   = create_gfx_pipe(r->device, sh_full_vs, sh_kup_fs, GR_FORMAT_R16G16B16A16_FLOAT, GR_BLEND_OPAQUE, "kawase_up");
+    r->pipe_blit_swap   = create_gfx_pipe(r->device, sh_full_vs, sh_blit_fs, r->swap_format, GR_BLEND_OPAQUE, "blit_swap");
+    r->pipe_glass_swap  = create_gfx_pipe(r->device, sh_glass_vs, sh_glass_fs, r->swap_format, GR_BLEND_PREMULTIPLIED, "glass_swap");
+    if (!r->pipe_quad_scene || !r->pipe_quad_swap || !r->pipe_kawase_down || !r->pipe_kawase_up || !r->pipe_blit_swap || !r->pipe_glass_swap)
+        return -1;
+
+    if (gr_pipeline_commit(r->device, &commit_s) != GR_OK)
+        return -1;
+
+    /* Persistent upload storage buffers */
+    memset(&bd, 0, sizeof(bd));
+    bd.head.size = sizeof(bd);
+    bd.usage = GR_BUFFER_USAGE_STORAGE;
+    bd.memory = GR_MEMORY_UPLOAD;
+
+    bd.size = (uint64_t)GUI_MAX_PRIMS * sizeof(gpu_prim);
+    bd.name = s_str("ui_base_prims");
+    if (gr_buffer_create(r->device, &bd, &r->base_buf) != GR_OK ||
+        gr_buffer_map(r->base_buf, (void **)&r->base_ptr) != GR_OK)
+        return -1;
+    r->base_slot = gr_buffer_bindless_index(r->base_buf);
+
+    bd.name = s_str("ui_over_prims");
+    if (gr_buffer_create(r->device, &bd, &r->over_buf) != GR_OK ||
+        gr_buffer_map(r->over_buf, (void **)&r->over_ptr) != GR_OK)
+        return -1;
+    r->over_slot = gr_buffer_bindless_index(r->over_buf);
+
+    bd.size = (uint64_t)GUI_MAX_GLASS * sizeof(gpu_glass);
+    bd.name = s_str("ui_glass_panels");
+    if (gr_buffer_create(r->device, &bd, &r->glass_buf) != GR_OK ||
+        gr_buffer_map(r->glass_buf, (void **)&r->glass_ptr) != GR_OK)
+        return -1;
+    r->glass_slot = gr_buffer_bindless_index(r->glass_buf);
+
+    if (r->base_slot == GR_BINDLESS_INDEX_NONE ||
+        r->over_slot == GR_BINDLESS_INDEX_NONE ||
+        r->glass_slot == GR_BINDLESS_INDEX_NONE)
+        return -1;
+
+    return rebuild_targets(r, r->width, r->height);
+}
+
+gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
+                              uint32_t width, uint32_t height,
+                              int transparent, int low_power,
+                              const char *pipeline_cache_path)
+{
+    gui_vk *r = (gui_vk *)calloc(1, sizeof(*r));
+    gr_device_desc dd;
+    gr_native_swapchain_desc sd;
+    uint32_t sc_w = 0, sc_h = 0, sc_n = 0;
+
+    if (!r) return NULL;
+    r->headless = 0;
+    r->width = width ? width : 960u;
+    r->height = height ? height : 640u;
+
+    memset(&dd, 0, sizeof(dd));
+    dd.head.size = sizeof(dd);
+    dd.backend = GR_BACKEND_VULKAN;
+    dd.flags = GR_DEVICE_SURFACE_WAYLAND | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+    dd.app_name = s_str("borg-ui");
+    if (pipeline_cache_path && pipeline_cache_path[0])
+        dd.pipeline_cache_path = s_str(pipeline_cache_path);
+    if (gr_device_create(&dd, &r->device) != GR_OK) {
+        free(r);
+        return NULL;
+    }
+
+    memset(&sd, 0, sizeof(sd));
+    sd.head.size = sizeof(sd);
+    sd.surface_kind = GR_NATIVE_SURFACE_WAYLAND;
+    sd.alpha_mode = transparent ? GR_ALPHA_PREMULTIPLIED : GR_ALPHA_OPAQUE;
+    sd.display = wl_display;
+    sd.surface = wl_surface;
+    sd.width = r->width;
+    sd.height = r->height;
+    sd.image_count = 3;
+    sd.format = GR_FORMAT_B8G8R8A8_UNORM;
+    sd.present_mode = GR_PRESENT_FIFO;
+    sd.name = s_str("ui_swapchain");
+    if (gr_swapchain_create_native(r->device, &sd, &r->swapchain) != GR_OK) {
+        gr_device_destroy(r->device);
+        free(r);
+        return NULL;
+    }
+    gr_swapchain_info(r->swapchain, &r->swap_format, &sc_w, &sc_h, &sc_n);
+    if (r->swap_format == GR_FORMAT_UNDEFINED)
+        r->swap_format = GR_FORMAT_B8G8R8A8_UNORM;
+    if (sc_w) r->width = sc_w;
+    if (sc_h) r->height = sc_h;
+
+    if (init_common(r) != 0) {
+        gui_vk_destroy(r);
+        return NULL;
+    }
+    return r;
+}
+
+gui_vk *gui_vk_create_headless(uint32_t width, uint32_t height, int low_power)
+{
+    gui_vk *r = (gui_vk *)calloc(1, sizeof(*r));
+    gr_device_desc dd;
+    if (!r) return NULL;
+    r->headless = 1;
+    r->width = width ? width : 960u;
+    r->height = height ? height : 640u;
+    r->swap_format = GR_FORMAT_R8G8B8A8_UNORM;
+
+    memset(&dd, 0, sizeof(dd));
+    dd.head.size = sizeof(dd);
+    dd.backend = GR_BACKEND_VULKAN;
+    dd.flags = GR_DEVICE_HEADLESS | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+    dd.app_name = s_str("borg-ui-headless");
+    if (gr_device_create(&dd, &r->device) != GR_OK) {
+        free(r);
+        return NULL;
+    }
+    if (init_common(r) != 0) {
+        gui_vk_destroy(r);
+        return NULL;
+    }
+    return r;
+}
+
+void gui_vk_destroy(gui_vk *r)
+{
+    if (!r) return;
+    if (r->device) {
+        gr_device_wait_idle(r->device);
+        gr_device_destroy(r->device);
+    }
+    free(r);
+}
+
+int gui_vk_resize(gui_vk *r, uint32_t width, uint32_t height)
+{
+    if (!r || width == 0 || height == 0) return -1;
+    if (!r->headless && r->swapchain) {
+        uint32_t sw = width, sh = height, n = 0;
+        if (gr_swapchain_recreate(r->swapchain, width, height, r->last_submit) != GR_OK)
+            return -1;
+        gr_swapchain_info(r->swapchain, NULL, &sw, &sh, &n);
+        width = sw ? sw : width;
+        height = sh ? sh : height;
+    }
+    return rebuild_targets(r, width, height);
+}
+
+uint32_t gui_vk_width(const gui_vk *r) { return r ? r->width : 0; }
+uint32_t gui_vk_height(const gui_vk *r) { return r ? r->height : 0; }
+const char *gui_vk_device_name(const gui_vk *r) { return r ? r->device_name : ""; }
+
+uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba)
+{
+    uint32_t idx;
+    gr_texture_desc td;
+    gr_texture_view_desc vd;
+    if (!r || w == 0 || h == 0) return 0;
+    for (idx = 1; idx < GUI_MAX_TEX; ++idx) {
+        if (!r->textures[idx].live) break;
+    }
+    if (idx >= GUI_MAX_TEX) return 0;
+
+    memset(&td, 0, sizeof(td));
+    td.head.size = sizeof(td);
+    td.type = GR_TEXTURE_2D;
+    td.format = GR_FORMAT_R8G8B8A8_UNORM;
+    td.width = w;
+    td.height = h;
+    td.depth = 1;
+    td.mip_levels = 1;
+    td.array_layers = 1;
+    td.samples = GR_SAMPLES_1;
+    td.usage = GR_TEXTURE_USAGE_SAMPLED | GR_TEXTURE_USAGE_TRANSFER_DST;
+    td.name = s_str("ui_tex");
+    if (gr_texture_create(r->device, &td, &r->textures[idx].tex) != GR_OK)
+        return 0;
+
+    memset(&vd, 0, sizeof(vd));
+    vd.head.size = sizeof(vd);
+    vd.texture = r->textures[idx].tex;
+    vd.type = GR_VIEW_2D;
+    vd.format = GR_FORMAT_R8G8B8A8_UNORM;
+    vd.mip_count = 1;
+    vd.layer_count = 1;
+    vd.name = s_str("ui_tex_view");
+    if (gr_texture_view_create(r->device, &vd, &r->textures[idx].view) != GR_OK)
+        return 0;
+    r->textures[idx].bindless = gr_texture_view_bindless_sampled(r->textures[idx].view);
+    if (r->textures[idx].bindless == GR_BINDLESS_INDEX_NONE)
+        return 0;
+
+    if (rgba) {
+        gr_span_u8 span = { rgba, (size_t)w * (size_t)h * 4u };
+        if (gr_texture_write(r->textures[idx].tex, 0, 0, 0, 0, w, h, span) != GR_OK)
+            return 0;
+    }
+    r->textures[idx].w = w;
+    r->textures[idx].h = h;
+    r->textures[idx].live = 1;
+    return idx;
+}
+
+int gui_vk_update_texture(gui_vk *r, uint32_t tex_id, uint32_t x, uint32_t y,
+                          uint32_t w, uint32_t h, const uint8_t *rgba)
+{
+    gr_span_u8 span;
+    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live || !rgba)
+        return -1;
+    span.data = rgba;
+    span.len = (size_t)w * (size_t)h * 4u;
+    return gr_texture_write(r->textures[tex_id].tex, 0, 0, x, y, w, h, span) == GR_OK ? 0 : -1;
+}
+
+void gui_vk_destroy_texture(gui_vk *r, uint32_t tex_id)
+{
+    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live) return;
+    gr_device_retire(r->device, r->textures[tex_id].view, r->last_submit);
+    gr_device_retire(r->device, r->textures[tex_id].tex, r->last_submit);
+    memset(&r->textures[tex_id], 0, sizeof(r->textures[tex_id]));
+}
+
+void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, float clear_a)
+{
+    if (!r) return;
+    /* Wait for prior frame in flight before overwriting mapped upload rings. */
+    if (r->last_submit > 0) {
+        gr_queue_wait_idle(r->queue);
+        gr_device_collect(r->device);
+    }
+    r->base_count = 0;
+    r->over_count = 0;
+    r->glass_count = 0;
+    r->damage_count = 0;
+    r->clear[0] = srgb_ch_to_lin(clear_r) * clear_a;
+    r->clear[1] = srgb_ch_to_lin(clear_g) * clear_a;
+    r->clear[2] = srgb_ch_to_lin(clear_b) * clear_a;
+    r->clear[3] = clear_a;
+}
+
+static gpu_prim *alloc_prim(gui_vk *r, int layer)
+{
+    if (!r) return NULL;
+    if (layer == 0) {
+        if (r->base_count >= GUI_MAX_PRIMS) return NULL;
+        return &r->base_ptr[r->base_count++];
+    } else {
+        if (r->over_count >= GUI_MAX_PRIMS) return NULL;
+        return &r->over_ptr[r->over_count++];
+    }
+}
+
+void gui_vk_push_rect(gui_vk *r, int layer,
+                      float x, float y, float w, float h,
+                      float cx, float cy, float cw, float ch,
+                      float radius, float squircle_n, float border_px,
+                      uint32_t top_rgb, float top_a,
+                      uint32_t bot_rgb, float bot_a,
+                      uint32_t brd_rgb, float brd_a)
+{
+    gpu_prim *p = alloc_prim(r, layer);
+    if (!p || w <= 0.0f || h <= 0.0f) return;
+    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
+    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
+    p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
+    rgb_to_f(top_rgb, p->top_col); p->top_col[3] = top_a;
+    rgb_to_f(bot_rgb, p->bot_col); p->bot_col[3] = bot_a;
+    rgb_to_f(brd_rgb, p->brd_col); p->brd_col[3] = brd_a;
+    p->params[0] = radius;
+    p->params[1] = squircle_n;
+    p->params[2] = border_px;
+    p->params[3] = 0.0f; /* rect */
+    p->extra[0] = p->extra[1] = p->extra[2] = p->extra[3] = 0.0f;
+}
+
+void gui_vk_push_glow(gui_vk *r,
+                      float x, float y, float w, float h,
+                      uint32_t primary_rgb, uint32_t secondary_rgb,
+                      float intensity, float height_frac, float rim_strength, float focus_x)
+{
+    gpu_prim *p;
+    if (!r || intensity <= 0.001f || w <= 0.0f || h <= 0.0f) return;
+    p = alloc_prim(r, 0);
+    if (!p) return;
+    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
+    p->clip[0] = x; p->clip[1] = y; p->clip[2] = w; p->clip[3] = h;
+    p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
+    rgb_to_f(primary_rgb, p->top_col); p->top_col[3] = 1.0f;
+    rgb_to_f(secondary_rgb, p->bot_col); p->bot_col[3] = 1.0f;
+    p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
+    p->params[0] = 0.0f; p->params[1] = 2.0f; p->params[2] = 0.0f;
+    p->params[3] = 2.0f; /* mode glow */
+    p->extra[0] = height_frac;
+    p->extra[1] = rim_strength;
+    p->extra[2] = focus_x;
+    p->extra[3] = intensity;
+}
+
+void gui_vk_push_glyph(gui_vk *r, int layer,
+                       float x, float y, float w, float h,
+                       float cx, float cy, float cw, float ch,
+                       float u0, float v0, float u1, float v1,
+                       uint32_t tex_id, uint32_t tint_rgb, float tint_a,
+                       int is_color, int nearest)
+{
+    gpu_prim *p;
+    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live) return;
+    p = alloc_prim(r, layer);
+    if (!p || w <= 0.0f || h <= 0.0f) return;
+    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
+    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
+    p->uv[0] = u0; p->uv[1] = v0; p->uv[2] = u1; p->uv[3] = v1;
+    rgb_to_f(tint_rgb, p->top_col); p->top_col[3] = tint_a;
+    p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
+    p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
+    p->params[0] = 0.0f; p->params[1] = 2.0f; p->params[2] = 0.0f;
+    p->params[3] = 1.0f; /* glyph / image */
+    p->extra[0] = (float)r->textures[tex_id].bindless;
+    p->extra[1] = is_color ? 1.0f : 0.0f;
+    p->extra[2] = nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
+    p->extra[3] = 0.0f;
+}
+
+void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
+{
+    gpu_glass *dst;
+    if (!r || !g || r->glass_count >= GUI_MAX_GLASS || g->w <= 0.0f || g->h <= 0.0f) return;
+    dst = &r->glass_ptr[r->glass_count++];
+    dst->rect[0] = g->x; dst->rect[1] = g->y; dst->rect[2] = g->w; dst->rect[3] = g->h;
+    dst->clip[0] = g->cx; dst->clip[1] = g->cy; dst->clip[2] = g->cw; dst->clip[3] = g->ch;
+    rgb_to_f(g->tint_rgb, dst->tint);
+    dst->tint[3] = g->tint_alpha;
+    dst->optics[0] = g->radius;
+    dst->optics[1] = g->squircle_n > 1.0f ? g->squircle_n : 4.0f;
+    dst->optics[2] = g->bevel_px;
+    dst->optics[3] = g->refraction_px;
+    dst->look[0] = g->dispersion;
+    dst->look[1] = g->vibrancy;
+    dst->look[2] = g->blur_mix;
+    dst->look[3] = g->rim_strength;
+    dst->shadow[0] = g->shadow_px;
+    dst->shadow[1] = g->shadow_alpha;
+    dst->shadow[2] = g->sheen_alpha;
+    dst->shadow[3] = g->ior;
+    dst->light[0] = g->light_x;
+    dst->light[1] = g->light_y;
+    dst->light[2] = g->light_strength;
+    dst->light[3] = g->morph_k;
+    dst->partner[0] = g->partner_x;
+    dst->partner[1] = g->partner_y;
+    dst->partner[2] = g->partner_w;
+    dst->partner[3] = g->partner_h;
+}
+
+void gui_vk_push_damage(gui_vk *r, int32_t x, int32_t y, uint32_t w, uint32_t h)
+{
+    if (!r || w == 0 || h == 0 || r->damage_count >= GUI_MAX_DAMAGE) return;
+    r->damage[r->damage_count].x = x;
+    r->damage[r->damage_count].y = y;
+    r->damage[r->damage_count].width = w;
+    r->damage[r->damage_count].height = h;
+    r->damage_count++;
+}
+
+static void barrier_tex(gr_handle cmd, gr_handle tex, uint32_t src, uint32_t dst)
+{
+    gr_barrier b;
+    memset(&b, 0, sizeof(b));
+    b.resource = tex;
+    b.src_state = src;
+    b.dst_state = dst;
+    b.mip_count = 1;
+    b.layer_count = 1;
+    gr_cmd_barrier(cmd, &b, 1);
+}
+
+static void run_kawase_pass(gui_vk *r, gr_handle pipe, gr_handle dst_tex, gr_handle dst_view,
+                            uint32_t dst_w, uint32_t dst_h,
+                            uint32_t src_slot, uint32_t src_w, uint32_t src_h, float offset,
+                            uint32_t dst_old_state)
+{
+    gr_color_attachment att;
+    gr_render_begin rb;
+    gr_draw draw;
+    struct { float inv_x, inv_y, offset; uint32_t src_tex; } pc;
+
+    barrier_tex(r->cmd, dst_tex, dst_old_state, GR_STATE_COLOR_ATTACHMENT);
+
+    memset(&att, 0, sizeof(att));
+    att.view = dst_view;
+    att.load_op = GR_LOAD_DONT_CARE;
+    att.store_op = GR_STORE_STORE;
+    memset(&rb, 0, sizeof(rb));
+    rb.head.size = sizeof(rb);
+    rb.colors = &att;
+    rb.color_count = 1;
+    rb.render_w = dst_w;
+    rb.render_h = dst_h;
+    gr_cmd_begin_render(r->cmd, &rb);
+    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)dst_w, (float)dst_h, 0.0f, 1.0f);
+    gr_cmd_set_scissor(r->cmd, 0, 0, dst_w, dst_h);
+    gr_cmd_bind_pipeline(r->cmd, pipe);
+
+    pc.inv_x = 1.0f / (float)(src_w ? src_w : 1u);
+    pc.inv_y = 1.0f / (float)(src_h ? src_h : 1u);
+    pc.offset = offset;
+    pc.src_tex = src_slot;
+    gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+
+    memset(&draw, 0, sizeof(draw));
+    draw.head.size = sizeof(draw);
+    draw.vertex_count = 3;
+    draw.instance_count = 1;
+    gr_cmd_draw(r->cmd, &draw);
+    gr_cmd_end_render(r->cmd);
+
+    barrier_tex(r->cmd, dst_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
+}
+
+static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_res, uint32_t final_dst_state)
+{
+    gr_color_attachment att;
+    gr_render_begin rb;
+    gr_draw draw;
+    gr_submit sub;
+    uint32_t scene_old = r->targets_initialized ? GR_STATE_SHADER_READ : GR_STATE_UNDEFINED;
+    uint32_t blur_old = r->targets_initialized ? GR_STATE_SHADER_READ : GR_STATE_UNDEFINED;
+
+    if (gr_cmd_reset(r->cmd) != GR_OK || gr_cmd_begin(r->cmd) != GR_OK)
+        return -1;
+
+    /* Pass 1: Render base scene (background + base rects + transcript + bottom mode glow) into scene_tex */
+    barrier_tex(r->cmd, r->scene_tex, scene_old, GR_STATE_COLOR_ATTACHMENT);
+    memset(&att, 0, sizeof(att));
+    att.view = r->scene_view;
+    att.load_op = GR_LOAD_CLEAR;
+    att.store_op = GR_STORE_STORE;
+    memcpy(att.clear, r->clear, sizeof(r->clear));
+    memset(&rb, 0, sizeof(rb));
+    rb.head.size = sizeof(rb);
+    rb.colors = &att;
+    rb.color_count = 1;
+    rb.render_w = r->width;
+    rb.render_h = r->height;
+    gr_cmd_begin_render(r->cmd, &rb);
+    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
+    gr_cmd_set_scissor(r->cmd, 0, 0, r->width, r->height);
+    if (r->base_count > 0) {
+        struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
+        gr_cmd_bind_pipeline(r->cmd, r->pipe_quad_scene);
+        pc.vx = (float)r->width;
+        pc.vy = (float)r->height;
+        pc.buf_idx = r->base_slot;
+        pc.base_inst = 0;
+        pc.encode_srgb = 0u; /* linear HDR scene */
+        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        memset(&draw, 0, sizeof(draw));
+        draw.head.size = sizeof(draw);
+        draw.vertex_count = 6;
+        draw.instance_count = r->base_count;
+        gr_cmd_draw(r->cmd, &draw);
+    }
+    gr_cmd_end_render(r->cmd);
+    barrier_tex(r->cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
+
+    /* Pass 2: 4-level Linear HDR Dual-Kawase pyramid (keeps tight blur AND deep frost!) */
+    if (r->glass_count > 0) {
+        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tight_tex, r->blur_tight_view, r->blur_w[0], r->blur_h[0],
+                        r->scene_slot, r->width, r->height, 1.25f, blur_old);
+        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
+                        r->blur_tight_slot, r->blur_w[0], r->blur_h[0], 1.55f, blur_old);
+        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.85f, blur_old);
+        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[3], r->blur_view[3], r->blur_w[3], r->blur_h[3],
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 2.1f, blur_old);
+        run_kawase_pass(r, r->pipe_kawase_up,   r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
+                        r->blur_slot[3], r->blur_w[3], r->blur_h[3], 2.0f, GR_STATE_SHADER_READ);
+        run_kawase_pass(r, r->pipe_kawase_up,   r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.8f, GR_STATE_SHADER_READ);
+        run_kawase_pass(r, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.5f, blur_old);
+        r->targets_initialized = 1;
+    } else if (!r->targets_initialized) {
+        /* Transition scene_tex only; blur stays UNDEFINED until first glass frame. */
+    }
+
+    /* Pass 3: Final composition onto swapchain (or headless out):
+     *   a) blit base scene_tex
+     *   b) Liquid Glass panels (refracting scene_tex + blur_tex[0])
+     *   c) overlay rects + foreground crisp text */
+    barrier_tex(r->cmd, final_res, GR_STATE_UNDEFINED, GR_STATE_COLOR_ATTACHMENT);
+    memset(&att, 0, sizeof(att));
+    att.view = final_view;
+    att.load_op = GR_LOAD_DONT_CARE;
+    att.store_op = GR_STORE_STORE;
+    memset(&rb, 0, sizeof(rb));
+    rb.head.size = sizeof(rb);
+    rb.colors = &att;
+    rb.color_count = 1;
+    rb.render_w = r->width;
+    rb.render_h = r->height;
+    gr_cmd_begin_render(r->cmd, &rb);
+    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
+    gr_cmd_set_scissor(r->cmd, 0, 0, r->width, r->height);
+
+    /* 3a: blit base scene */
+    {
+        uint32_t pc[4] = { r->scene_slot, 0, 0, 0 };
+        gr_cmd_bind_pipeline(r->cmd, r->pipe_blit_swap);
+        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)pc, sizeof(pc) });
+        memset(&draw, 0, sizeof(draw));
+        draw.head.size = sizeof(draw);
+        draw.vertex_count = 3;
+        draw.instance_count = 1;
+        gr_cmd_draw(r->cmd, &draw);
+    }
+
+    /* 3b: Liquid Glass panels */
+    if (r->glass_count > 0) {
+        struct { float vx, vy; uint32_t buf_idx, base_inst, scene_tex, blur_tight, blur_frost, p0; } pc;
+        gr_cmd_bind_pipeline(r->cmd, r->pipe_glass_swap);
+        pc.vx = (float)r->width;
+        pc.vy = (float)r->height;
+        pc.buf_idx = r->glass_slot;
+        pc.base_inst = 0;
+        pc.scene_tex = r->scene_slot;
+        pc.blur_tight = r->blur_tight_slot;
+        pc.blur_frost = r->blur_slot[0];
+        pc.p0 = 0;
+        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        memset(&draw, 0, sizeof(draw));
+        draw.head.size = sizeof(draw);
+        draw.vertex_count = 6;
+        draw.instance_count = r->glass_count;
+        gr_cmd_draw(r->cmd, &draw);
+    }
+
+    /* 3c: overlay rects + crisp text on top of glass */
+    if (r->over_count > 0) {
+        struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
+        gr_cmd_bind_pipeline(r->cmd, r->pipe_quad_swap);
+        pc.vx = (float)r->width;
+        pc.vy = (float)r->height;
+        pc.buf_idx = r->over_slot;
+        pc.base_inst = 0;
+        pc.encode_srgb = 1u; /* sRGB swapchain target */
+        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        memset(&draw, 0, sizeof(draw));
+        draw.head.size = sizeof(draw);
+        draw.vertex_count = 6;
+        draw.instance_count = r->over_count;
+        gr_cmd_draw(r->cmd, &draw);
+    }
+
+    gr_cmd_end_render(r->cmd);
+    barrier_tex(r->cmd, final_res, GR_STATE_COLOR_ATTACHMENT, final_dst_state);
+    if (gr_cmd_end(r->cmd) != GR_OK)
+        return -1;
+
+    memset(&sub, 0, sizeof(sub));
+    sub.head.size = sizeof(sub);
+    sub.queue = r->queue;
+    sub.cmds = &r->cmd;
+    sub.cmd_count = 1;
+    if (gr_submit_commands(&sub, &r->last_submit) != GR_OK)
+        return -1;
+    return 0;
+}
+
+int gui_vk_end_frame(gui_vk *r)
+{
+    uint32_t img_idx = 0;
+    gr_handle swap_view = GR_NULL_HANDLE;
+    int32_t needs_recreate = 0;
+    gr_result st;
+
+    if (!r || r->headless || !r->swapchain) return -1;
+    st = gr_swapchain_acquire(r->swapchain, 1000000000ull, &img_idx, &swap_view, &needs_recreate);
+    if (st == GR_ERROR_NOT_READY || needs_recreate)
+        return 1;
+    if (st != GR_OK)
+        return -1;
+
+    if (record_and_submit(r, swap_view, swap_view, GR_STATE_PRESENT) != 0)
+        return -1;
+
+    st = gr_queue_present_damaged(r->queue, r->swapchain, img_idx, r->last_submit,
+                                  r->damage_count ? r->damage : NULL, r->damage_count,
+                                  &r->last_submit);
+    if (st == GR_ERROR_NOT_READY)
+        return 1;
+    return st == GR_OK ? 0 : -1;
+}
+
+int gui_vk_end_frame_readback(gui_vk *r, uint8_t *out_rgba)
+{
+    gr_mut_span_u8 out;
+    if (!r || !r->headless || !out_rgba) return -1;
+    if (record_and_submit(r, r->out_view, r->out_tex, GR_STATE_SHADER_READ) != 0)
+        return -1;
+    gr_queue_wait_idle(r->queue);
+    out.data = out_rgba;
+    out.len = (size_t)r->width * (size_t)r->height * 4u;
+    return gr_texture_read(r->out_tex, 0, 0, 0, 0, r->width, r->height, GR_STATE_SHADER_READ, out) == GR_OK ? 0 : -1;
+}

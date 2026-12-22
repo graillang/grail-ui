@@ -51,3 +51,57 @@ impl Spring {
         distance - self.remaining
     }
 }
+
+// Critically-damped scalar spring for smooth continuous UI transitions
+// (mode-glow rise/sink, hover brighten, pointer light tracking, pill morphs).
+$copy pub struct Scalar {
+    pub value: f64 = 0.0,
+    pub target: f64 = 0.0,
+    speed: f64 = 0.0,
+    pub rate: f64 = 12.0
+}
+
+$no_alloc pub fn scalar(initial: f64, rate: f64) -> Scalar {
+    Scalar { value: initial, target: initial, speed: 0.0, rate: rate.max(0.5) }
+}
+
+impl Scalar {
+    $no_alloc pub fn active(&self) -> bool {
+        (self.value - self.target).abs() > 0.0005 || self.speed.abs() > 0.001
+    }
+
+    $no_alloc pub fn set(&mut self, target: f64) {
+        self.target = target;
+    }
+
+    $no_alloc pub fn snap(&mut self, value: f64) {
+        self.value = value;
+        self.target = value;
+        self.speed = 0.0;
+    }
+
+    // Exact analytical solution of x'' + 2w x' + w^2 x = 0 around `target`.
+    $no_alloc pub fn advance(&mut self, seconds: f64, reduced: bool) -> f64 {
+        if reduced || seconds >= 1.0 {
+            self.value = self.target;
+            self.speed = 0.0;
+            return self.value;
+        }
+        if seconds <= 0.0 || !self.active() {
+            return self.value;
+        }
+        w := self.rate.max(0.5);
+        x0 := self.value - self.target;
+        c2 := self.speed + w * x0;
+        decay := (-w * seconds).exp();
+        x := (x0 + c2 * seconds) * decay;
+        v := (self.speed - w * c2 * seconds) * decay;
+        self.value = self.target + x;
+        self.speed = v;
+        if x.abs() < 0.0005 && v.abs() < 0.001 {
+            self.value = self.target;
+            self.speed = 0.0;
+        }
+        self.value
+    }
+}

@@ -1,0 +1,170 @@
+module ui_scene;
+use ui_geometry;
+use ui_glass;
+
+// Renderer-agnostic GPU UI scene IR.
+// Zero OS, Vulkan, or SDL types cross this boundary: the scene describes
+// base quads, bottom/edge mode-glow fields, single-capture Liquid Glass
+// groups, overlay quads, textured glyph/image quads, and exact damage rects.
+
+$copy pub enum AlphaMode {
+    Opaque,
+    Premultiplied
+}
+
+$copy pub struct Rgba {
+    pub rgb: u64 = 0,
+    pub alpha: f64 = 1.0
+}
+
+$no_alloc pub fn rgba(rgb: u64, alpha: f64) -> Rgba {
+    Rgba { rgb, alpha: alpha.clamp(0.0, 1.0) }
+}
+
+$copy pub struct RectCmd {
+    pub bounds: ui_geometry::Rect,
+    pub clip: ui_geometry::Rect,
+    pub radius: f64 = 0.0,
+    pub squircle_n: f64 = 2.0,
+    pub top: Rgba,
+    pub bottom: Rgba,
+    pub border: Rgba,
+    pub border_px: f64 = 0.0
+}
+
+$copy pub struct GlowCmd {
+    pub bounds: ui_geometry::Rect,
+    pub primary_rgb: u64,
+    pub secondary_rgb: u64,
+    pub intensity: f64,
+    pub height_frac: f64,
+    pub rim_strength: f64,
+    pub focus_x: f64 = 0.5,
+    pub corner_radius: f64 = 0.0
+}
+
+$copy pub struct GlassPanel {
+    pub bounds: ui_geometry::Rect,
+    pub clip: ui_geometry::Rect,
+    pub radius: f64 = 12.0,
+    pub material: ui_glass::Material,
+    pub light_x: f64 = 0.0,
+    pub light_y: f64 = 0.0,
+    pub light_strength: f64 = 0.0,
+    pub morph_partner: i64 = -1,
+    pub morph_k: f64 = 0.0
+}
+
+$copy pub struct GlassGroup {
+    pub first_panel: u64 = 0,
+    pub panel_count: u64 = 0,
+    pub blur_radius: f64 = 14.0
+}
+
+$copy pub struct GlyphCmd {
+    pub bounds: ui_geometry::Rect,
+    pub clip: ui_geometry::Rect,
+    pub u0: f64 = 0.0,
+    pub v0: f64 = 0.0,
+    pub u1: f64 = 1.0,
+    pub v1: f64 = 1.0,
+    pub texture_id: u32 = 0,
+    pub tint: Rgba,
+    pub is_color: bool = false
+}
+
+pub struct Scene {
+    pub width: i64 = 0,
+    pub height: i64 = 0,
+    pub scale: f64 = 1.0,
+    pub alpha_mode: AlphaMode = .Opaque,
+    pub clear_color: Rgba,
+    pub base_rects: RectCmd[],
+    pub glows: GlowCmd[],
+    pub glass_groups: GlassGroup[],
+    pub glass_panels: GlassPanel[],
+    pub overlay_rects: RectCmd[],
+    pub glyphs: GlyphCmd[],
+    pub damage: ui_geometry::Rect[]
+}
+
+pub fn new(width: i64, height: i64, scale: f64, alpha_mode: AlphaMode, clear_color: Rgba) -> Scene {
+    Scene {
+        width,
+        height,
+        scale: scale.max(0.25),
+        alpha_mode,
+        clear_color,
+        base_rects: [],
+        glows: [],
+        glass_groups: [],
+        glass_panels: [],
+        overlay_rects: [],
+        glyphs: [],
+        damage: []
+    }
+}
+
+impl Scene {
+    pub fn reset(&mut self, width: i64, height: i64, scale: f64, alpha_mode: AlphaMode, clear_color: Rgba) {
+        self.width = width;
+        self.height = height;
+        self.scale = scale.max(0.25);
+        self.alpha_mode = alpha_mode;
+        self.clear_color = clear_color;
+        self.base_rects.clear();
+        self.glows.clear();
+        self.glass_groups.clear();
+        self.glass_panels.clear();
+        self.overlay_rects.clear();
+        self.glyphs.clear();
+        self.damage.clear();
+    }
+
+    pub fn full_clip(&self) -> ui_geometry::Rect {
+        ui_geometry::Rect { x: 0, y: 0, w: self.width, h: self.height }
+    }
+
+    pub fn push_rect(&mut self, cmd: RectCmd) {
+        self.base_rects.push(cmd);
+    }
+
+    pub fn push_glow(&mut self, cmd: GlowCmd) {
+        if cmd.intensity > 0.001 {
+            self.glows.push(cmd);
+        }
+    }
+
+    pub fn begin_glass_group(&mut self, blur_radius: f64) -> u64 {
+        id := self.glass_groups.len();
+        self.glass_groups.push(GlassGroup {
+            first_panel: self.glass_panels.len(),
+            panel_count: 0,
+            blur_radius: blur_radius.max(0.0)
+        });
+        id
+    }
+
+    pub fn push_glass_panel(&mut self, group_id: u64, panel: GlassPanel) -> u64 {
+        idx := self.glass_panels.len();
+        self.glass_panels.push(panel);
+        if group_id < self.glass_groups.len() {
+            self.glass_groups[group_id].panel_count += 1;
+        }
+        idx
+    }
+
+    pub fn push_overlay_rect(&mut self, cmd: RectCmd) {
+        self.overlay_rects.push(cmd);
+    }
+
+    pub fn push_glyph(&mut self, cmd: GlyphCmd) {
+        self.glyphs.push(cmd);
+    }
+
+    pub fn push_damage(&mut self, rect: ui_geometry::Rect) {
+        if rect.w > 0 && rect.h > 0 {
+            self.damage.push(rect);
+        }
+    }
+}

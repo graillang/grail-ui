@@ -1,0 +1,272 @@
+module ui_glass;
+use math;
+use ui_motion;
+use ui_paint;
+
+// Liquid Glass optical material parameters (renderer-agnostic, $no_alloc).
+// Designed for continuous-curvature G2 squircle SDF shaders with fragment
+// Dual-Kawase blur, Snell edge refraction, subtle RGB dispersion, vibrancy,
+// Fresnel + pointer specular rim, and WCAG contrast protection.
+$copy pub struct Material {
+    pub tint_rgb: u64 = 0x100d11,
+    pub tint_alpha: f64 = 0.56,
+    pub ior: f64 = 1.48,
+    pub bevel_px: f64 = 18.0,
+    pub refraction_px: f64 = 16.0,
+    pub dispersion: f64 = 0.22,
+    pub vibrancy: f64 = 1.60,
+    pub blur_mix: f64 = 0.68,
+    pub rim_strength: f64 = 0.85,
+    pub sheen_alpha: f64 = 0.14,
+    pub shadow_px: f64 = 18.0,
+    pub shadow_alpha: f64 = 0.36,
+    pub squircle_n: f64 = 4.0
+}
+
+// Floating composer dock or bottom action bar — clear enough to refract
+// the ambient bottom mode-color glow through its curved bevels.
+$no_alloc pub fn dock() -> Material {
+    Material {
+        tint_rgb: 0x120f12,
+        tint_alpha: 0.64,
+        ior: 1.50,
+        bevel_px: 22.0,
+        refraction_px: 20.0,
+        dispersion: 0.16,
+        vibrancy: 1.32,
+        blur_mix: 1.0,
+        rim_strength: 0.56,
+        sheen_alpha: 0.0,
+        shadow_px: 26.0,
+        shadow_alpha: 0.34,
+        squircle_n: 4.0
+    }
+}
+
+// Floating header bar or side rail.
+$no_alloc pub fn sheet() -> Material {
+    Material {
+        tint_rgb: 0x141013,
+        tint_alpha: 0.70,
+        ior: 1.46,
+        bevel_px: 12.0,
+        refraction_px: 14.0,
+        dispersion: 0.12,
+        vibrancy: 1.25,
+        blur_mix: 1.0,
+        rim_strength: 0.32,
+        sheen_alpha: 0.0,
+        shadow_px: 18.0,
+        shadow_alpha: 0.28,
+        squircle_n: 4.0
+    }
+}
+
+// Embedded glass card (code block, diff, tool summary, message card).
+$no_alloc pub fn card() -> Material {
+    Material {
+        tint_rgb: 0x181316,
+        tint_alpha: 0.68,
+        ior: 1.44,
+        bevel_px: 14.0,
+        refraction_px: 10.0,
+        dispersion: 0.14,
+        vibrancy: 1.42,
+        blur_mix: 0.75,
+        rim_strength: 0.70,
+        sheen_alpha: 0.10,
+        shadow_px: 12.0,
+        shadow_alpha: 0.28,
+        squircle_n: 4.0
+    }
+}
+
+// Compact interactive glass pill / control chip.
+$no_alloc pub fn pill() -> Material {
+    Material {
+        tint_rgb: 0x181317,
+        tint_alpha: 0.54,
+        ior: 1.52,
+        bevel_px: 9.0,
+        refraction_px: 16.0,
+        dispersion: 0.16,
+        vibrancy: 1.35,
+        blur_mix: 0.85,
+        rim_strength: 0.48,
+        sheen_alpha: 0.0,
+        shadow_px: 14.0,
+        shadow_alpha: 0.28,
+        squircle_n: 4.0
+    }
+}
+
+// High-legibility modal / command palette / approval overlay.
+$no_alloc pub fn overlay() -> Material {
+    Material {
+        tint_rgb: 0x130f12,
+        tint_alpha: 0.76,
+        ior: 1.48,
+        bevel_px: 20.0,
+        refraction_px: 14.0,
+        dispersion: 0.20,
+        vibrancy: 1.55,
+        blur_mix: 0.82,
+        rim_strength: 0.88,
+        sheen_alpha: 0.15,
+        shadow_px: 28.0,
+        shadow_alpha: 0.52,
+        squircle_n: 4.0
+    }
+}
+
+// Reduced-transparency accessibility variant: removes refraction/dispersion
+// and raises tint opacity so contrast holds without backdrop blur.
+$no_alloc pub fn reduced_transparency(m: Material) -> Material {
+    Material {
+        tint_rgb: m.tint_rgb,
+        tint_alpha: m.tint_alpha.max(0.92),
+        ior: 1.0,
+        bevel_px: 0.0,
+        refraction_px: 0.0,
+        dispersion: 0.0,
+        vibrancy: 1.0,
+        blur_mix: 0.0,
+        rim_strength: (m.rim_strength * 0.65).clamp(0.0, 1.0),
+        sheen_alpha: m.sheen_alpha * 0.4,
+        shadow_px: m.shadow_px,
+        shadow_alpha: m.shadow_alpha,
+        squircle_n: m.squircle_n
+    }
+}
+
+// Compute the minimum tint alpha in [m.tint_alpha, 0.96] needed so `ink_rgb`
+// reaches at least `min_contrast` (e.g. 4.5) over a worst-case backdrop of
+// color `backdrop_rgb`. Pure WCAG 2.1 check backed by ui_paint::contrast_ratio.
+$no_alloc pub fn adapt_tint(m: Material, backdrop_rgb: u64, ink_rgb: u64, min_contrast: f64) -> Material {
+    base := m.tint_alpha.clamp(0.0, 0.96);
+    if ui_paint::contrast_ratio(ui_paint::mix(backdrop_rgb, m.tint_rgb, base), ink_rgb) >= min_contrast {
+        return m;
+    }
+    mut lo := base;
+    mut hi := 0.96;
+    for _ in 10 {
+        mid := (lo + hi) * 0.5;
+        blended := ui_paint::mix(backdrop_rgb, m.tint_rgb, mid);
+        if ui_paint::contrast_ratio(blended, ink_rgb) >= min_contrast {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    mut out := m;
+    out.tint_alpha = hi;
+    out
+}
+
+// Live agent / workspace visual modes for the bottom ambient gradient glow.
+$copy pub enum Mode {
+    Ready,
+    Listening,
+    Thinking,
+    Tool,
+    Streaming,
+    Approval,
+    Error
+}
+
+$copy pub struct ModeColors {
+    pub primary: u64,
+    pub secondary: u64,
+    pub height_frac: f64,
+    pub intensity: f64
+}
+
+$no_alloc pub fn mode_colors(mode: Mode) -> ModeColors {
+    match mode {
+        .Ready => ModeColors { primary: 0xc8ccd6, secondary: 0x6f7c92, height_frac: 0.0, intensity: 0.0 },
+        .Listening => ModeColors { primary: 0xe5384f, secondary: 0x9e1f3b, height_frac: 0.20, intensity: 0.92 },
+        .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.21, intensity: 0.90 },
+        .Tool => ModeColors { primary: 0xf28c28, secondary: 0x4aa3ff, height_frac: 0.18, intensity: 0.84 },
+        .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.20, intensity: 0.88 },
+        .Approval => ModeColors { primary: 0xf0ad32, secondary: 0xc86420, height_frac: 0.22, intensity: 0.95 },
+        .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.20, intensity: 0.92 }
+    }
+}
+
+$copy pub struct GlowState {
+    pub primary_rgb: u64,
+    pub secondary_rgb: u64,
+    pub intensity: f64,
+    pub height_frac: f64,
+    pub rim_strength: f64
+}
+
+// Stateful smooth rising/sinking bottom mode-color gradient controller.
+$copy pub struct ModeGlow {
+    mode: Mode = .Ready,
+    prev_primary: u64 = 0xff9a1f,
+    prev_secondary: u64 = 0xff6b4a,
+    target_primary: u64 = 0xff9a1f,
+    target_secondary: u64 = 0xff6b4a,
+    rise: ui_motion::Scalar,
+    color_blend: ui_motion::Scalar,
+    height_frac: f64 = 0.28
+}
+
+$no_alloc pub fn mode_glow() -> ModeGlow {
+    ModeGlow {
+        mode: .Ready,
+        prev_primary: 0xff9a1f,
+        prev_secondary: 0xff6b4a,
+        target_primary: 0xff9a1f,
+        target_secondary: 0xff6b4a,
+        rise: ui_motion::scalar(0.0, 8.5),
+        color_blend: ui_motion::scalar(1.0, 10.0),
+        height_frac: 0.28
+    }
+}
+
+impl ModeGlow {
+    $no_alloc pub fn active(&self) -> bool {
+        self.rise.active() || self.color_blend.active()
+    }
+
+    $no_alloc pub fn set_mode(&mut self, mode: Mode) {
+        c := mode_colors(mode);
+        self.mode = mode;
+        if c.intensity > 0.01 {
+            cur_p := ui_paint::mix(self.prev_primary, self.target_primary, self.color_blend.value);
+            cur_s := ui_paint::mix(self.prev_secondary, self.target_secondary, self.color_blend.value);
+            if self.rise.value < 0.02 {
+                self.prev_primary = c.primary;
+                self.prev_secondary = c.secondary;
+                self.target_primary = c.primary;
+                self.target_secondary = c.secondary;
+                self.color_blend.snap(1.0);
+            } else if c.primary != self.target_primary || c.secondary != self.target_secondary {
+                self.prev_primary = cur_p;
+                self.prev_secondary = cur_s;
+                self.target_primary = c.primary;
+                self.target_secondary = c.secondary;
+                self.color_blend.snap(0.0);
+                self.color_blend.set(1.0);
+            }
+            self.height_frac = c.height_frac;
+            self.rise.set(c.intensity);
+        } else {
+            self.rise.set(0.0);
+        }
+    }
+
+    $no_alloc pub fn advance(&mut self, seconds: f64, reduced: bool) -> GlowState {
+        k := self.rise.advance(seconds, reduced).clamp(0.0, 1.0);
+        b := self.color_blend.advance(seconds, reduced).clamp(0.0, 1.0);
+        GlowState {
+            primary_rgb: ui_paint::mix(self.prev_primary, self.target_primary, b),
+            secondary_rgb: ui_paint::mix(self.prev_secondary, self.target_secondary, b),
+            intensity: k,
+            height_frac: self.height_frac * k,
+            rim_strength: (k * 1.15).clamp(0.0, 1.0)
+        }
+    }
+}

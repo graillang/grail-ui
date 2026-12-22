@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added Apple Liquid Glass optical stack and pure native Wayland platform layer:
+  - `src/ui_glass.grl`: `$no_alloc` optical glass material presets (`dock`, `sheet`, `card`, `pill`, `overlay`, `reduced_transparency`), WCAG 2.1 `adapt_tint` contrast solver, and harmonized linear-safe mode glow palettes (`Mode`, `ModeColors`, `ModeGlow`).
+  - `src/ui_scene.grl`: `$no_alloc` GPU Scene IR (`AlphaMode`, `RectCmd`, `GlowCmd`, `GlassPanel`, `GlassGroup`, `GlyphCmd`, `Scene`).
+  - `src/ui_motion.grl`: added `$copy Scalar` critically-damped spring.
+  - `gpu/`: linear-HDR `RGBA16F` Dual-Kawase blur pyramid, Euclidean-normalized G2 squircle optical refraction, opposing-diagonal Fresnel catchlights, and pre-instance DRM ICD selection (`libgrail_ui_vk.a` over `grail/graphics`).
+  - `wayland/`: pure native Wayland client layer (`libgrail_wl.a`) with immediate `wl_shm` CPU first-frame, `xdg-shell` + `xdg-decoration`, `fractional-scale-v1`, `viewporter`, `cursor-shape-v1`, `xkbcommon` keyboard + repeat, `text-input-unstable-v3` IME, bidirectional clipboard + `text/uri-list` DnD, `linux-dmabuf-v1`, `ext-background-effect-v1`, and `poll()` 0% idle loop.
+
 - Added centralized signal curve, cable stroke, AA feather (`STROKE_CURVE`, `STROKE_CABLE_*`, `AA_FRINGE_PX`), and chrome/board margin tokens (`BAR_INSET_X`, `BOARD_MARGIN`, `BOARD_MARGIN_WIDE`) in `ui_tokens`.
 
 - Centralize semantic surface, control, and typography tokens (`BORDER_PX`, `CARD_HEADER_H`, `RADIUS_DOCK`/`RADIUS_DOCK_ITEM`/`RADIUS_PILL`/`RADIUS_TOOL`/`RADIUS_SEG`/`RADIUS_WELL`/`RADIUS_KEY_*`/`RADIUS_PAD`, `TEXT_CAP_H`, `TITLE_CAP_H`) in `src/ui_tokens.grl`.
