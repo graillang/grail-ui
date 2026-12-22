@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -113,7 +114,16 @@ struct gui_wl {
     /* Ring queue of events */
     gui_wl_event evq[EV_CAP];
     uint32_t ev_head, ev_tail;
+    char last_text[512];
+
+    /* Non-blocking file dialog subprocess */
+    pid_t dlg_pid;
+    int dlg_fd;
+    char dlg_buf[4096];
+    size_t dlg_len;
 };
+
+static gui_wl *g_active_wl = NULL;
 
 uint64_t gui_wl_ticks_ns(void)
 {
@@ -944,12 +954,17 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
     update_surface_geometry(w);
     /* Immediate <=50ms CPU first frame before caller even starts Vulkan! */
     paint_shm_first_frame(w, initial_bg_rgb);
+    w->dlg_fd = -1;
+    g_active_wl = w;
     return w;
 }
 
 void gui_wl_close(gui_wl *w)
 {
     if (!w) return;
+    if (g_active_wl == w) g_active_wl = NULL;
+    if (w->dlg_fd >= 0) { close(w->dlg_fd); w->dlg_fd = -1; }
+    if (w->dlg_pid > 0) { waitpid(w->dlg_pid, NULL, WNOHANG); w->dlg_pid = 0; }
     if (w->clip_source) wl_data_source_destroy(w->clip_source);
     free(w->clip_owned);
     if (w->sel_offer) wl_data_offer_destroy(w->sel_offer);
@@ -982,6 +997,83 @@ uint32_t gui_wl_pixel_width(const gui_wl *w) { return w ? w->pixel_w : 0; }
 uint32_t gui_wl_pixel_height(const gui_wl *w) { return w ? w->pixel_h : 0; }
 float gui_wl_scale(const gui_wl *w) { return w ? (float)(w->scale_120 ? w->scale_120 : 120u) / 120.0f : 1.0f; }
 int gui_wl_focused(const gui_wl *w) { return w ? w->focused : 0; }
+gui_wl *gui_wl_active(void) { return g_active_wl; }
+float gui_wl_pointer_x(const gui_wl *w) { return w ? w->ptr_x : 0.0f; }
+float gui_wl_pointer_y(const gui_wl *w) { return w ? w->ptr_y : 0.0f; }
+const char *gui_wl_last_text(const gui_wl *w) { return w ? w->last_text : ""; }
+
+int gui_wl_open_file_dialog(gui_wl *w)
+{
+    int pfd[2];
+    pid_t pid;
+    if (!w || w->dlg_pid > 0) return -1;
+    if (pipe(pfd) < 0) return -1;
+    pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        close(pfd[1]);
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
+        execlp("zenity", "zenity", "--file-selection", "--title=Attach image",
+               "--file-filter=Images | *.png *.jpg *.jpeg *.PNG *.JPG *.JPEG", (char *)NULL);
+        execlp("kdialog", "kdialog", "--getopenfilename", ".", "*.png *.jpg *.jpeg", (char *)NULL);
+        _exit(127);
+    }
+    close(pfd[1]);
+    fcntl(pfd[0], F_SETFL, O_NONBLOCK);
+    w->dlg_pid = pid;
+    w->dlg_fd = pfd[0];
+    w->dlg_len = 0;
+    w->dlg_buf[0] = '\0';
+    return 0;
+}
+
+int gui_wl_poll_file_dialog(gui_wl *w, char *out_path, size_t cap)
+{
+    int status = 0;
+    if (!w || w->dlg_pid <= 0) return 0;
+    if (w->dlg_fd >= 0) {
+        for (;;) {
+            if (w->dlg_len + 1u >= sizeof(w->dlg_buf)) break;
+            ssize_t n = read(w->dlg_fd, w->dlg_buf + w->dlg_len, sizeof(w->dlg_buf) - 1u - w->dlg_len);
+            if (n > 0) w->dlg_len += (size_t)n;
+            else break;
+        }
+    }
+    if (waitpid(w->dlg_pid, &status, WNOHANG) <= 0)
+        return 0;
+    if (w->dlg_fd >= 0) {
+        for (;;) {
+            if (w->dlg_len + 1u >= sizeof(w->dlg_buf)) break;
+            ssize_t n = read(w->dlg_fd, w->dlg_buf + w->dlg_len, sizeof(w->dlg_buf) - 1u - w->dlg_len);
+            if (n > 0) w->dlg_len += (size_t)n;
+            else break;
+        }
+        close(w->dlg_fd);
+        w->dlg_fd = -1;
+    }
+    w->dlg_pid = 0;
+    while (w->dlg_len > 0 && (w->dlg_buf[w->dlg_len - 1] == '\n' || w->dlg_buf[w->dlg_len - 1] == '\r'))
+        w->dlg_len--;
+    w->dlg_buf[w->dlg_len] = '\0';
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || w->dlg_len == 0) {
+        if (out_path && cap > 0) out_path[0] = '\0';
+        return 1;
+    }
+    if (out_path && cap > 0) {
+        size_t cp = (w->dlg_len < cap - 1u) ? w->dlg_len : (cap - 1u);
+        memcpy(out_path, w->dlg_buf, cp);
+        out_path[cp] = '\0';
+        return (int)cp + 1;
+    }
+    return 1;
+}
 
 void gui_wl_set_title(gui_wl *w, const char *title)
 {
@@ -1095,7 +1187,23 @@ int gui_wl_poll_event(gui_wl *w, gui_wl_event *out)
     }
     if (w->ev_head != w->ev_tail) {
         *out = w->evq[w->ev_head];
+        memcpy(w->last_text, out->text, sizeof(w->last_text));
         w->ev_head = (w->ev_head + 1u) % EV_CAP;
+        return 1;
+    }
+    return 0;
+}
+
+int gui_wl_peek_event(gui_wl *w, gui_wl_event *out)
+{
+    if (!w || !out) return -1;
+    pump_repeat(w);
+    if (w->ev_head == w->ev_tail) {
+        wl_display_dispatch_pending(w->display);
+        pump_repeat(w);
+    }
+    if (w->ev_head != w->ev_tail) {
+        *out = w->evq[w->ev_head];
         return 1;
     }
     return 0;

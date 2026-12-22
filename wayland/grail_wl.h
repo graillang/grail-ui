@@ -94,6 +94,18 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len);
  * Returns 1 if an event was popped into *out, 0 on timeout, -1 on Wayland disconnect. */
 int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms);
 int gui_wl_poll_event(gui_wl *w, gui_wl_event *out);
+int gui_wl_peek_event(gui_wl *w, gui_wl_event *out);
+
+gui_wl *gui_wl_active(void);
+float gui_wl_pointer_x(const gui_wl *w);
+float gui_wl_pointer_y(const gui_wl *w);
+const char *gui_wl_last_text(const gui_wl *w);
+
+/* Non-blocking native file picker (zenity / kdialog fallback).
+ * gui_wl_open_file_dialog returns 0 on launch, -1 if unavailable.
+ * gui_wl_poll_file_dialog returns 0 while open, 1 if cancelled/empty, or len+1 with path in out_path. */
+int gui_wl_open_file_dialog(gui_wl *w);
+int gui_wl_poll_file_dialog(gui_wl *w, char *out_path, size_t cap);
 
 uint64_t gui_wl_ticks_ns(void);
 
