@@ -84,12 +84,9 @@ typedef struct gui_vk_glass_desc {
     float vibrancy;
     float blur_mix;
     float rim_strength;
-    float sheen_alpha;
     float shadow_px;
     float shadow_alpha;
     float light_x, light_y, light_strength;
-    float morph_k;
-    float partner_x, partner_y, partner_w, partner_h;
 } gui_vk_glass_desc;
 
 void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g);

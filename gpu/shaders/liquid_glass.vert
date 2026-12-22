@@ -7,9 +7,8 @@ struct GlassInst {
     vec4 tint;      // linear r, g, b, tint_alpha
     vec4 optics;    // radius, squircle_n, bevel_px, refraction_px
     vec4 look;      // dispersion, vibrancy, blur_mix, rim_strength
-    vec4 shadow;    // shadow_px, shadow_alpha, sheen_alpha, ior
-    vec4 light;     // light_x, light_y, light_strength, morph_k
-    vec4 partner;   // partner rect x, y, w, h (w<=0 if none)
+    vec4 shadow;    // shadow_px, shadow_alpha, _pad, ior
+    vec4 light;     // light_x, light_y, light_strength, _pad
 };
 
 layout(std430, set = 0, binding = 3) readonly buffer GlassBuf {
@@ -39,10 +38,6 @@ void main() {
     vec2 c = corners[gl_VertexIndex];
     vec2 bmin = g.rect.xy;
     vec2 bmax = g.rect.xy + g.rect.zw;
-    if (g.partner.z > 0.5 && g.light.w > 0.5) {
-        bmin = min(bmin, g.partner.xy);
-        bmax = max(bmax, g.partner.xy + g.partner.zw);
-    }
     float pad = max(g.shadow.x * 2.2, 6.0) + 6.0;
     vec2 p = bmin - vec2(pad) + c * ((bmax - bmin) + vec2(pad * 2.0));
     vec2 ndc = (p / pc.viewport) * 2.0 - 1.0;

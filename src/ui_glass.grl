@@ -8,35 +8,33 @@ use ui_paint;
 // Dual-Kawase blur, Snell edge refraction, subtle RGB dispersion, vibrancy,
 // Fresnel + pointer specular rim, and WCAG contrast protection.
 $copy pub struct Material {
-    pub tint_rgb: u64 = 0x100d11,
-    pub tint_alpha: f64 = 0.56,
+    pub tint_rgb: u64 = 0x181418,
+    pub tint_alpha: f64 = 0.44,
     pub ior: f64 = 1.48,
     pub bevel_px: f64 = 18.0,
     pub refraction_px: f64 = 16.0,
-    pub dispersion: f64 = 0.22,
-    pub vibrancy: f64 = 1.60,
-    pub blur_mix: f64 = 0.68,
-    pub rim_strength: f64 = 0.85,
-    pub sheen_alpha: f64 = 0.14,
+    pub dispersion: f64 = 0.16,
+    pub vibrancy: f64 = 1.32,
+    pub blur_mix: f64 = 1.0,
+    pub rim_strength: f64 = 0.64,
     pub shadow_px: f64 = 18.0,
-    pub shadow_alpha: f64 = 0.36,
+    pub shadow_alpha: f64 = 0.24,
     pub squircle_n: f64 = 4.0
 }
 
-// Floating composer dock or bottom action bar — clear enough to refract
-// the ambient bottom mode-color glow through its curved bevels.
+// Floating composer dock or bottom action bar — luminous frosted crystal
+// that refracts the ambient bottom mode-color glow through its curved bevels.
 $no_alloc pub fn dock() -> Material {
     Material {
-        tint_rgb: 0x120f12,
-        tint_alpha: 0.56,
+        tint_rgb: 0x181418,
+        tint_alpha: 0.42,
         ior: 1.50,
         bevel_px: 22.0,
         refraction_px: 20.0,
         dispersion: 0.16,
         vibrancy: 1.32,
         blur_mix: 1.0,
-        rim_strength: 0.52,
-        sheen_alpha: 0.0,
+        rim_strength: 0.66,
         shadow_px: 18.0,
         shadow_alpha: 0.24,
         squircle_n: 4.0
@@ -46,75 +44,17 @@ $no_alloc pub fn dock() -> Material {
 // Floating header bar or side rail.
 $no_alloc pub fn sheet() -> Material {
     Material {
-        tint_rgb: 0x141013,
-        tint_alpha: 0.60,
+        tint_rgb: 0x1d181c,
+        tint_alpha: 0.44,
         ior: 1.46,
         bevel_px: 15.0,
         refraction_px: 15.0,
         dispersion: 0.12,
         vibrancy: 1.28,
         blur_mix: 1.0,
-        rim_strength: 0.42,
-        sheen_alpha: 0.0,
+        rim_strength: 0.62,
         shadow_px: 16.0,
         shadow_alpha: 0.22,
-        squircle_n: 4.0
-    }
-}
-
-// Embedded glass card (code block, diff, tool summary, message card).
-$no_alloc pub fn card() -> Material {
-    Material {
-        tint_rgb: 0x181316,
-        tint_alpha: 0.68,
-        ior: 1.44,
-        bevel_px: 14.0,
-        refraction_px: 10.0,
-        dispersion: 0.14,
-        vibrancy: 1.42,
-        blur_mix: 0.75,
-        rim_strength: 0.70,
-        sheen_alpha: 0.10,
-        shadow_px: 12.0,
-        shadow_alpha: 0.28,
-        squircle_n: 4.0
-    }
-}
-
-// Compact interactive glass pill / control chip.
-$no_alloc pub fn pill() -> Material {
-    Material {
-        tint_rgb: 0x181317,
-        tint_alpha: 0.54,
-        ior: 1.52,
-        bevel_px: 9.0,
-        refraction_px: 16.0,
-        dispersion: 0.16,
-        vibrancy: 1.35,
-        blur_mix: 0.85,
-        rim_strength: 0.48,
-        sheen_alpha: 0.0,
-        shadow_px: 14.0,
-        shadow_alpha: 0.28,
-        squircle_n: 4.0
-    }
-}
-
-// High-legibility modal / command palette / approval overlay.
-$no_alloc pub fn overlay() -> Material {
-    Material {
-        tint_rgb: 0x130f12,
-        tint_alpha: 0.76,
-        ior: 1.48,
-        bevel_px: 20.0,
-        refraction_px: 14.0,
-        dispersion: 0.20,
-        vibrancy: 1.55,
-        blur_mix: 0.82,
-        rim_strength: 0.88,
-        sheen_alpha: 0.15,
-        shadow_px: 28.0,
-        shadow_alpha: 0.52,
         squircle_n: 4.0
     }
 }
@@ -132,35 +72,10 @@ $no_alloc pub fn reduced_transparency(m: Material) -> Material {
         vibrancy: 1.0,
         blur_mix: 0.0,
         rim_strength: (m.rim_strength * 0.65).clamp(0.0, 1.0),
-        sheen_alpha: m.sheen_alpha * 0.4,
         shadow_px: m.shadow_px,
         shadow_alpha: m.shadow_alpha,
         squircle_n: m.squircle_n
     }
-}
-
-// Compute the minimum tint alpha in [m.tint_alpha, 0.96] needed so `ink_rgb`
-// reaches at least `min_contrast` (e.g. 4.5) over a worst-case backdrop of
-// color `backdrop_rgb`. Pure WCAG 2.1 check backed by ui_paint::contrast_ratio.
-$no_alloc pub fn adapt_tint(m: Material, backdrop_rgb: u64, ink_rgb: u64, min_contrast: f64) -> Material {
-    base := m.tint_alpha.clamp(0.0, 0.96);
-    if ui_paint::contrast_ratio(ui_paint::mix(backdrop_rgb, m.tint_rgb, base), ink_rgb) >= min_contrast {
-        return m;
-    }
-    mut lo := base;
-    mut hi := 0.96;
-    for _ in 10 {
-        mid := (lo + hi) * 0.5;
-        blended := ui_paint::mix(backdrop_rgb, m.tint_rgb, mid);
-        if ui_paint::contrast_ratio(blended, ink_rgb) >= min_contrast {
-            hi = mid;
-        } else {
-            lo = mid;
-        }
-    }
-    mut out := m;
-    out.tint_alpha = hi;
-    out
 }
 
 // Live agent / workspace visual modes for the bottom ambient gradient glow.
@@ -188,7 +103,7 @@ $no_alloc pub fn mode_colors(mode: Mode) -> ModeColors {
         .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.16, intensity: 0.88 },
         .Tool => ModeColors { primary: 0x38bdf8, secondary: 0x2563eb, height_frac: 0.15, intensity: 0.86 },
         .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.14, intensity: 0.84 },
-        .Approval => ModeColors { primary: 0xf0ad32, secondary: 0xc86420, height_frac: 0.16, intensity: 0.92 },
+        .Approval => ModeColors { primary: 0xffb830, secondary: 0xe36d17, height_frac: 0.16, intensity: 0.96 },
         .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.15, intensity: 0.90 }
     }
 }

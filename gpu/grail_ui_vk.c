@@ -40,7 +40,6 @@ typedef struct gpu_glass {
     float look[4];
     float shadow[4];
     float light[4];
-    float partner[4];
 } gpu_glass;
 
 typedef struct tex_slot {
@@ -693,16 +692,12 @@ void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
     dst->look[3] = g->rim_strength;
     dst->shadow[0] = g->shadow_px;
     dst->shadow[1] = g->shadow_alpha;
-    dst->shadow[2] = g->sheen_alpha;
+    dst->shadow[2] = 0.0f;
     dst->shadow[3] = g->ior;
     dst->light[0] = g->light_x;
     dst->light[1] = g->light_y;
     dst->light[2] = g->light_strength;
-    dst->light[3] = g->morph_k;
-    dst->partner[0] = g->partner_x;
-    dst->partner[1] = g->partner_y;
-    dst->partner[2] = g->partner_w;
-    dst->partner[3] = g->partner_h;
+    dst->light[3] = 0.0f;
 }
 
 void gui_vk_push_damage(gui_vk *r, int32_t x, int32_t y, uint32_t w, uint32_t h)

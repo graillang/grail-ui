@@ -7,9 +7,8 @@ struct GlassInst {
     vec4 tint;      // linear r, g, b, tint_alpha
     vec4 optics;    // radius, squircle_n, bevel_px, refraction_px
     vec4 look;      // dispersion, vibrancy, blur_mix, rim_strength
-    vec4 shadow;    // shadow_px, shadow_alpha, sheen_alpha, ior
-    vec4 light;     // light_x, light_y, light_strength, morph_k
-    vec4 partner;   // partner rect x, y, w, h (w<=0 if none)
+    vec4 shadow;    // shadow_px, shadow_alpha, _pad, ior
+    vec4 light;     // light_x, light_y, light_strength, _pad
 };
 
 layout(set = 0, binding = 0) uniform texture2D g_textures[];
@@ -61,20 +60,9 @@ float sd_squircle(vec2 p, vec2 half_sz, float r, float n) {
     return d_out + min(max(q.x, q.y), 0.0) - rc;
 }
 
-float smin_poly(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / max(k, 0.0001);
-    return min(a, b) - h * h * k * 0.25;
-}
-
 float eval_sdf_raw(GlassInst g, vec2 p) {
     vec2 hs = g.rect.zw * 0.5;
-    float d = sd_squircle(p - (g.rect.xy + hs), hs, g.optics.x, g.optics.y);
-    if (g.partner.z > 0.5 && g.light.w > 0.5) {
-        vec2 phs = g.partner.zw * 0.5;
-        float dp = sd_squircle(p - (g.partner.xy + phs), phs, g.optics.x, g.optics.y);
-        d = smin_poly(d, dp, g.light.w);
-    }
-    return d;
+    return sd_squircle(p - (g.rect.xy + hs), hs, g.optics.x, g.optics.y);
 }
 
 // Multi-mip backdrop sampler: never mixes sharp + heavy blur (zero double-vision ghosting!).
@@ -130,18 +118,18 @@ void main() {
 
     vec2 uv0 = v_pos / pc.viewport;
     vec4 s0_raw = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[2]), clamp(uv0, 0.001, 0.999));
+    float da = clamp(s0_raw.a, 0.0, 1.0);
     if (sh_a > 0.002 && d_px > -1.0) {
         vec3 under_lin = unpremul_lin(s0_raw);
         float under_luma = dot(under_lin, vec3(0.2126, 0.7152, 0.0722));
-        // Soften shadow over emissive aurora light so it never cuts a dirty black soot trench
-        sh_a *= mix(1.0, 0.06, clamp(under_luma * 8.0, 0.0, 1.0));
+        // Suppress dark shadow soot over translucent wallpaper AND colored emissive aurora
+        float trans_sh = mix(0.42, 1.0, smoothstep(0.96, 0.995, da));
+        sh_a *= trans_sh * mix(1.0, 0.04, clamp(under_luma * 22.0, 0.0, 1.0));
     }
 
     float aa = 0.7;
     float cov = 1.0 - smoothstep(-aa, aa, d_px);
     if (cov <= 0.001 && sh_a <= 0.002) discard;
-
-    float da = clamp(s0_raw.a, 0.0, 1.0);
     vec3 ds = (da > 1e-4) ? lin_to_srgb(s0_raw.rgb / da) : vec3(0.0);
     ds = clamp(ds + ign_dither(gl_FragCoord.xy) / 255.0, vec3(0.0), vec3(1.0));
     vec4 dst_premul = vec4(ds * da, da);
@@ -201,15 +189,10 @@ void main() {
     vec3 bg_comp = bg_lin / (1.0 + bg_luma * 2.0);
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
-    // Linear smoked-glass body tint (NO flat top white sheen!)
+    // Linear smoked-glass body tint (luminous frosted crystal, no flat top sheen)
     vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
-    // Optional whisper-thin top sheen only if explicitly requested
-    if (g.shadow.z > 0.001) {
-        float ty = clamp((v_pos.y - g.rect.y) / max(g.rect.w, 1.0), 0.0, 1.0);
-        body_lin += vec3(1.0) * pow(1.0 - ty, 3.0) * g.shadow.z * 0.08;
-    }
 
-    // Apple signature: razor-thin opposing-diagonal Fresnel catchlight (NOT a flat white outline!)
+    // Apple signature: razor-thin all-around Fresnel catchlight with primary TL/BR and soft TR/BL lobes
     float rim_band  = exp(-pow((d_px + 0.65) / 0.60, 2.0));
     float inner_lip = exp(-pow((d_px + 2.4) / 1.5, 2.0)) * 0.16;
 
@@ -217,6 +200,8 @@ void main() {
     vec2 L2 = normalize(vec2( 0.58,  0.81));
     float lobe_tl = pow(max(dot(n2d, L1), 0.0), 4.8);
     float lobe_br = pow(max(dot(n2d, L2), 0.0), 5.2) * 0.52;
+    float lobe_tr = pow(max(dot(n2d, normalize(vec2( 0.65, -0.76))), 0.0), 6.0) * 0.22;
+    float lobe_bl = pow(max(dot(n2d, normalize(vec2(-0.65,  0.76))), 0.0), 6.0) * 0.16;
 
     // Cursor-tracked specular sweep along rim
     float spec_cursor = 0.0;
@@ -231,25 +216,25 @@ void main() {
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     float fresnel = 0.03 + 0.97 * pow(1.0 - ndotv, 4.2);
 
-    // Corner-weighted caustics: whisper-subtle along flat straight bars, liquid peaks at curved G2 corners
+    // Corner-weighted caustics: crisp architectural lip along straight edges, liquid peaks at curved corners
     float corner_k = 0.42 + 1.25 * pow(clamp(2.0 * abs(n2d.x * n2d.y), 0.0, 1.0), 1.35);
-    float rim_profile = 0.024 + (0.52 * lobe_tl + 0.28 * lobe_br) * corner_k + 0.32 * spec_cursor;
+    float rim_profile = 0.085 + (0.52 * lobe_tl + 0.30 * lobe_br + lobe_tr + lobe_bl) * corner_k + 0.32 * spec_cursor;
 
-    // Warm champagne-alabaster specular rim coupled strongly to refracted backdrop light
-    vec3 rim_col = mix(vec3(0.84, 0.78, 0.75), bg_lin * 2.6 + vec3(0.055), 0.72);
+    // Warm champagne-alabaster specular rim visible even over dark backdrops, coupled to refracted light
+    vec3 rim_col = mix(vec3(0.92, 0.88, 0.86), bg_lin * 2.6 + vec3(0.08), 0.48);
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
-        inner_lip * (lobe_tl + lobe_br * 0.8 + spec_cursor * 0.5) +
-        fresnel * (0.04 + 0.16 * (lobe_tl + lobe_br) + 0.12 * spec_cursor)
+        inner_lip * (lobe_tl + lobe_br * 0.8 + lobe_tr * 0.6 + spec_cursor * 0.5) +
+        fresnel * (0.05 + 0.16 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
     ) * g.look.w;
 
     vec3 final_lin = body_lin + caustic;
     vec3 final_srgb = lin_to_srgb(final_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
     final_srgb = clamp(final_srgb, vec3(0.0), vec3(1.0));
 
-    // Preserve compositor translucency inside glass panels on translucent windows (no opaque sticker slabs!)
+    // Keep floating glass luminous and translucent (only +0.02 alpha over canvas so it never inverts darker!)
     float is_opaque_win = smoothstep(0.96, 0.995, bg_a);
-    float glass_a = mix(clamp(bg_a + 0.11, 0.76, 0.90), 1.0, is_opaque_win);
+    float glass_a = mix(clamp(bg_a + 0.02, 0.78, 0.86), 1.0, is_opaque_win);
     vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
     o_color = mix(under_premul, glass_premul, cov);
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Refined Liquid Glass optics for translucent windows: lifted `sheet`/`dock` tints (`0x1d181c`/`0x181418`), fixed glass alpha inversion (`bg_a + 0.02`), added TR/BL secondary corner Fresnel catchlights, suppressed translucent aurora shadow soot, re-tuned `Approval` aurora to luminous honey-amber (`0xffb830` / `0xe36d17`), and deleted unused `adapt_tint`, `card`/`pill`/`overlay` presets, `sheen_alpha`, and metaball `partner`/`morph_k` plumbing.
+
 - Wired Wayland `ext-background-effect-v1` blur regions in `wayland/grail_wl.c` (with premultiplied `wl_shm` first-frame alpha) and updated `gpu/shaders/liquid_glass.frag` + `gpu/grail_ui_vk.c` to un-premultiply `scene_tex` and preserve translucent panel alpha over compositor-blurred windows.
 
 - Added Apple Liquid Glass optical stack and pure native Wayland platform layer:

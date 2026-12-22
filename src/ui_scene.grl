@@ -50,9 +50,7 @@ $copy pub struct GlassPanel {
     pub material: ui_glass::Material,
     pub light_x: f64 = 0.0,
     pub light_y: f64 = 0.0,
-    pub light_strength: f64 = 0.0,
-    pub morph_partner: i64 = -1,
-    pub morph_k: f64 = 0.0
+    pub light_strength: f64 = 0.0
 }
 
 $copy pub struct GlassGroup {
