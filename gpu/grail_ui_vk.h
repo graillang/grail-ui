@@ -41,6 +41,23 @@ int gui_vk_update_texture(gui_vk *r, uint32_t tex_id, uint32_t x, uint32_t y,
                           uint32_t w, uint32_t h, const uint8_t *rgba);
 void gui_vk_destroy_texture(gui_vk *r, uint32_t tex_id);
 
+/* Persistent 4-page GPU shelf atlas for UI text labels (4 bindless slots total forever,
+ * batched single upload per dirty page on submit — zero per-label Vulkan allocations). */
+typedef struct gui_vk_atlas_rect {
+    uint32_t tex_id;
+    uint32_t page;
+    uint32_t gen;
+    uint32_t x;
+    uint32_t y;
+    uint32_t atlas_w;
+    uint32_t atlas_h;
+} gui_vk_atlas_rect;
+
+int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gui_vk_atlas_rect *out);
+uint32_t gui_vk_atlas_gen(const gui_vk *r, uint32_t page);
+void gui_vk_atlas_touch(gui_vk *r, uint32_t page);
+void gui_vk_atlas_clear(gui_vk *r);
+
 /* Begin recording a frame (premultiplied or straight clear color in [0,1]). */
 void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, float clear_a);
 

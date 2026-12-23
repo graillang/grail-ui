@@ -20,6 +20,9 @@
 #define GUI_MAX_GLASS   256u
 #define GUI_MAX_DAMAGE  32u
 #define GUI_MAX_TEX     2048u
+#define GUI_ATLAS_PAGES 12u
+#define GUI_ATLAS_W     4096u
+#define GUI_ATLAS_H     256u
 
 typedef struct gpu_prim {
     float rect[4];
@@ -49,6 +52,17 @@ typedef struct tex_slot {
     uint32_t w, h;
     int live;
 } tex_slot;
+
+typedef struct atlas_page {
+    uint32_t tex_id;
+    uint8_t *cpu;
+    uint32_t pen_x;
+    uint32_t pen_y;
+    uint32_t shelf_h;
+    uint32_t gen;
+    uint64_t used_frame;
+    int dirty;
+} atlas_page;
 
 struct gui_vk {
     gr_handle device;
@@ -92,8 +106,11 @@ struct gui_vk {
     gr_damage_rect damage[GUI_MAX_DAMAGE];
     uint32_t damage_count;
     uint64_t last_submit;
+    uint64_t frame_id;
 
     tex_slot textures[GUI_MAX_TEX];
+    atlas_page atlas[GUI_ATLAS_PAGES];
+    uint32_t atlas_cur;
 };
 
 static gr_str s_str(const char *s)
@@ -477,6 +494,10 @@ gui_vk *gui_vk_create_headless(uint32_t width, uint32_t height, int low_power)
 void gui_vk_destroy(gui_vk *r)
 {
     if (!r) return;
+    for (uint32_t p = 0; p < GUI_ATLAS_PAGES; ++p) {
+        free(r->atlas[p].cpu);
+        r->atlas[p].cpu = NULL;
+    }
     if (r->device) {
         gr_device_wait_idle(r->device);
         gr_device_destroy(r->device);
@@ -572,9 +593,123 @@ void gui_vk_destroy_texture(gui_vk *r, uint32_t tex_id)
     memset(&r->textures[tex_id], 0, sizeof(r->textures[tex_id]));
 }
 
+static int atlas_ensure_page(gui_vk *r, uint32_t p)
+{
+    atlas_page *ap = &r->atlas[p];
+    if (ap->tex_id != 0 && ap->cpu != NULL) return 1;
+    if (!ap->cpu) {
+        ap->cpu = (uint8_t *)calloc((size_t)GUI_ATLAS_W * (size_t)GUI_ATLAS_H, 4u);
+        if (!ap->cpu) return 0;
+    }
+    if (ap->tex_id == 0) {
+        ap->tex_id = gui_vk_create_texture(r, GUI_ATLAS_W, GUI_ATLAS_H, NULL);
+        if (ap->tex_id == 0) return 0;
+    }
+    if (ap->gen == 0) ap->gen = 1;
+    ap->pen_x = 1;
+    ap->pen_y = 1;
+    ap->shelf_h = 0;
+    ap->dirty = 1;
+    return 1;
+}
+
+static void atlas_reset_page(atlas_page *ap)
+{
+    if (ap->cpu)
+        memset(ap->cpu, 0, (size_t)GUI_ATLAS_W * (size_t)GUI_ATLAS_H * 4u);
+    ap->pen_x = 1;
+    ap->pen_y = 1;
+    ap->shelf_h = 0;
+    ap->gen += 1;
+    if (ap->gen == 0) ap->gen = 1;
+    ap->dirty = 1;
+}
+
+int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gui_vk_atlas_rect *out)
+{
+    if (!r || !rgba || !out || w == 0 || h == 0) return -1;
+    if (w + 2u > GUI_ATLAS_W || h + 2u > GUI_ATLAS_H) return -1;
+
+    uint32_t p = r->atlas_cur % GUI_ATLAS_PAGES;
+    if (!atlas_ensure_page(r, p)) return -1;
+    atlas_page *ap = &r->atlas[p];
+
+    uint32_t x = ap->pen_x;
+    uint32_t y = ap->pen_y;
+    uint32_t sh = ap->shelf_h;
+    if (x + w + 1u > GUI_ATLAS_W) {
+        x = 1;
+        y = ap->pen_y + sh + 1u;
+        sh = 0;
+    }
+    if (y + h + 1u > GUI_ATLAS_H) {
+        uint32_t picked = GUI_ATLAS_PAGES;
+        for (uint32_t step = 1; step <= GUI_ATLAS_PAGES; ++step) {
+            uint32_t cand = (p + step) % GUI_ATLAS_PAGES;
+            if (r->atlas[cand].tex_id == 0 || r->atlas[cand].used_frame < r->frame_id) {
+                picked = cand;
+                break;
+            }
+        }
+        if (picked >= GUI_ATLAS_PAGES) return -1;
+        p = picked;
+        r->atlas_cur = p;
+        if (!atlas_ensure_page(r, p)) return -1;
+        ap = &r->atlas[p];
+        if (ap->pen_y > 1u || ap->pen_x > 1u)
+            atlas_reset_page(ap);
+        x = ap->pen_x;
+        y = ap->pen_y;
+        sh = ap->shelf_h;
+    }
+
+    for (uint32_t row = 0; row < h; ++row) {
+        memcpy(ap->cpu + ((size_t)(y + row) * (size_t)GUI_ATLAS_W + (size_t)x) * 4u,
+               rgba + (size_t)row * (size_t)w * 4u,
+               (size_t)w * 4u);
+    }
+    ap->pen_x = x + w + 1u;
+    ap->pen_y = y;
+    ap->shelf_h = (h > sh) ? h : sh;
+    ap->used_frame = r->frame_id;
+    ap->dirty = 1;
+
+    out->tex_id = ap->tex_id;
+    out->page = p;
+    out->gen = ap->gen;
+    out->x = x;
+    out->y = y;
+    out->atlas_w = GUI_ATLAS_W;
+    out->atlas_h = GUI_ATLAS_H;
+    return 0;
+}
+
+uint32_t gui_vk_atlas_gen(const gui_vk *r, uint32_t page)
+{
+    if (!r || page >= GUI_ATLAS_PAGES) return 0;
+    return r->atlas[page].gen;
+}
+
+void gui_vk_atlas_touch(gui_vk *r, uint32_t page)
+{
+    if (!r || page >= GUI_ATLAS_PAGES) return;
+    r->atlas[page].used_frame = r->frame_id;
+}
+
+void gui_vk_atlas_clear(gui_vk *r)
+{
+    if (!r) return;
+    for (uint32_t p = 0; p < GUI_ATLAS_PAGES; ++p) {
+        if (r->atlas[p].tex_id != 0)
+            atlas_reset_page(&r->atlas[p]);
+    }
+    r->atlas_cur = 0;
+}
+
 void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, float clear_a)
 {
     if (!r) return;
+    r->frame_id += 1;
     /* Wait for prior frame in flight before overwriting mapped upload rings. */
     if (r->last_submit > 0) {
         gr_queue_wait_idle(r->queue);
@@ -767,6 +902,15 @@ static void run_kawase_pass(gui_vk *r, gr_handle pipe, gr_handle dst_tex, gr_han
 
 static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_res, uint32_t final_dst_state)
 {
+    for (uint32_t p = 0; p < GUI_ATLAS_PAGES; ++p) {
+        atlas_page *ap = &r->atlas[p];
+        if (ap->dirty && ap->tex_id != 0 && ap->cpu != NULL &&
+            ap->tex_id < GUI_MAX_TEX && r->textures[ap->tex_id].live) {
+            gr_span_u8 sp = { ap->cpu, (size_t)GUI_ATLAS_W * (size_t)GUI_ATLAS_H * 4u };
+            gr_texture_write(r->textures[ap->tex_id].tex, 0, 0, 0, 0, GUI_ATLAS_W, GUI_ATLAS_H, sp);
+            ap->dirty = 0;
+        }
+    }
     gr_color_attachment att;
     gr_render_begin rb;
     gr_draw draw;

@@ -693,6 +693,23 @@ unsafe fn wrap(
 
 // One bounded LTR fragment. Hard breaks separate lines but do not belong
 // to their byte ranges. Even the final empty line is a caret destination.
+pub fn measure_width(font: &[u8], fallback: &[u8], text: &[u8], style: Style) -> f64? {
+    if text.len() == 0 { return Some(0.0); }
+    if text.len() > 4096 || !text.is_utf8() { return None; }
+    unsafe {
+        f := open_font(font, style)?;
+        defer hb_font_destroy(f);
+        mut other := CPtr::null();
+        defer { if !other.is_null() { hb_font_destroy(other); } }
+        run := resolve(f, fallback, &mut other, text, style, 4096)?;
+        mut adv: f64 = 0.0;
+        for pos in &run.positions {
+            adv += pos.dx.f64() / 64.0;
+        }
+        Some(adv)
+    }
+}
+
 pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> []Line {
     layout_with_fallback(font, b"", text, style, width)
 }

@@ -113,9 +113,9 @@ struct gui_wl {
 
     /* Clipboard + DnD */
     struct wl_data_offer *pending_offer;
-    int pending_has_utf8, pending_has_png, pending_has_jpeg;
+    int pending_has_utf8, pending_has_png, pending_has_jpeg, pending_has_webp;
     struct wl_data_offer *sel_offer;
-    int sel_has_utf8, sel_has_png, sel_has_jpeg;
+    int sel_has_utf8, sel_has_png, sel_has_jpeg, sel_has_webp;
     struct wl_data_offer *dnd_offer;
     int dnd_has_uri;
     struct wl_data_source *clip_source;
@@ -815,15 +815,18 @@ static void offer_mime(void *data, struct wl_data_offer *offer, const char *mime
     int is_utf8 = (strcmp(mime, "text/plain;charset=utf-8") == 0 || strcmp(mime, "UTF8_STRING") == 0 || strcmp(mime, "text/plain") == 0);
     int is_png = (strcmp(mime, "image/png") == 0);
     int is_jpeg = (strcmp(mime, "image/jpeg") == 0 || strcmp(mime, "image/jpg") == 0);
+    int is_webp = (strcmp(mime, "image/webp") == 0);
     if (offer == w->pending_offer) {
         if (is_utf8) w->pending_has_utf8 = 1;
         if (is_png) w->pending_has_png = 1;
         if (is_jpeg) w->pending_has_jpeg = 1;
+        if (is_webp) w->pending_has_webp = 1;
     }
     if (offer == w->sel_offer) {
         if (is_utf8) w->sel_has_utf8 = 1;
         if (is_png) w->sel_has_png = 1;
         if (is_jpeg) w->sel_has_jpeg = 1;
+        if (is_webp) w->sel_has_webp = 1;
     }
     if (strcmp(mime, "text/uri-list") == 0) {
         w->dnd_has_uri = 1;
@@ -919,11 +922,13 @@ static void ddev_selection(void *data, struct wl_data_device *dd, struct wl_data
         w->sel_has_utf8 = w->pending_has_utf8;
         w->sel_has_png = w->pending_has_png;
         w->sel_has_jpeg = w->pending_has_jpeg;
+        w->sel_has_webp = w->pending_has_webp;
         w->pending_offer = NULL;
     } else {
         w->sel_has_utf8 = id ? 1 : 0;
         w->sel_has_png = 0;
         w->sel_has_jpeg = 0;
+        w->sel_has_webp = 0;
     }
 }
 static const struct wl_data_device_listener ddev_listener = {
@@ -1287,8 +1292,14 @@ static size_t read_offer_pipe_bin(gui_wl *w, struct wl_data_offer *offer, const 
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap)
 {
     if (!w || !w->sel_offer || !out_buf || cap < 2) return 0;
-    if (!w->sel_has_utf8 && (w->sel_has_png || w->sel_has_jpeg)) return 0;
+    if (!w->sel_has_utf8 && (w->sel_has_png || w->sel_has_jpeg || w->sel_has_webp)) return 0;
     return read_offer_pipe(w, w->sel_offer, "text/plain;charset=utf-8", out_buf, cap);
+}
+
+int gui_wl_clipboard_has_image(const gui_wl *w)
+{
+    if (!w || !w->sel_offer) return 0;
+    return (w->sel_has_png || w->sel_has_jpeg || w->sel_has_webp) ? 1 : 0;
 }
 
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *out_is_jpeg)
@@ -1306,6 +1317,13 @@ size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *
         size_t n = read_offer_pipe_bin(w, w->sel_offer, "image/jpeg", out_buf, cap);
         if (n >= 32) {
             if (out_is_jpeg) *out_is_jpeg = 1;
+            return n;
+        }
+    }
+    if (w->sel_has_webp) {
+        size_t n = read_offer_pipe_bin(w, w->sel_offer, "image/webp", out_buf, cap);
+        if (n >= 32) {
+            if (out_is_jpeg) *out_is_jpeg = 0;
             return n;
         }
     }
@@ -1364,20 +1382,25 @@ static void pump_repeat(gui_wl *w)
 
 static void drain_wayland_nonblock(gui_wl *w)
 {
-    /* Flush any ready Wayland socket packets non-blockingly so high-Hz pointer moves
-     * always coalesce into the latest coordinates before we render the next frame. */
-    while (wl_display_prepare_read(w->display) != 0)
-        wl_display_dispatch_pending(w->display);
-    wl_display_flush(w->display);
-    struct pollfd pfd;
-    pfd.fd = wl_display_get_fd(w->display);
-    pfd.events = POLLIN;
-    pfd.revents = 0;
-    if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
-        if (wl_display_read_events(w->display) == 0)
+    /* Flush all ready Wayland socket packets non-blockingly so high-Hz pointer moves
+     * always coalesce into the single latest coordinate before rendering the next frame. */
+    for (int iter = 0; iter < 32; ++iter) {
+        while (wl_display_prepare_read(w->display) != 0)
             wl_display_dispatch_pending(w->display);
-    } else {
-        wl_display_cancel_read(w->display);
+        wl_display_flush(w->display);
+        struct pollfd pfd;
+        pfd.fd = wl_display_get_fd(w->display);
+        pfd.events = POLLIN;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+            if (wl_display_read_events(w->display) == 0)
+                wl_display_dispatch_pending(w->display);
+            else
+                break;
+        } else {
+            wl_display_cancel_read(w->display);
+            break;
+        }
     }
 }
 
