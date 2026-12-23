@@ -385,6 +385,62 @@ void main() {
         return;
     }
 
+    if (kind == 9) {
+        // Crisp SF-Symbol-style rounded Play triangle (optically centered right-pointing)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        vec2 p = (v_pos - center) / sz;
+        // Triangle vertices with optical rightward balance
+        vec2 v0 = vec2(-0.46, -0.58);
+        vec2 v1 = vec2(-0.46,  0.58);
+        vec2 v2 = vec2( 0.62,  0.00);
+        vec2 e0 = v1 - v0, e1 = v2 - v1, e2 = v0 - v2;
+        vec2 p0 = p - v0, p1 = p - v1, p2 = p - v2;
+        vec2 pq0 = p0 - e0 * clamp(dot(p0, e0) / dot(e0, e0), 0.0, 1.0);
+        vec2 pq1 = p1 - e1 * clamp(dot(p1, e1) / dot(e1, e1), 0.0, 1.0);
+        vec2 pq2 = p2 - e2 * clamp(dot(p2, e2) / dot(e2, e2), 0.0, 1.0);
+        float sgn = sign(e0.x * e2.y - e0.y * e2.x);
+        vec2 dd = min(min(
+            vec2(dot(pq0, pq0), sgn * (p0.x * e0.y - p0.y * e0.x)),
+            vec2(dot(pq1, pq1), sgn * (p1.x * e1.y - p1.y * e1.x))),
+            vec2(dot(pq2, pq2), sgn * (p2.x * e2.y - p2.y * e2.x)));
+        float d = -sqrt(dd.x) * sign(dd.y) - 0.14;
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
+        }
+        return;
+    }
+
+    if (kind == 10) {
+        // Crisp SF-Symbol-style rounded Pause bars (two balanced vertical capsules)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        vec2 p = (v_pos - center) / sz;
+        vec2 q = vec2(abs(p.x) - 0.32, p.y);
+        vec2 bd = abs(q) - vec2(0.065, 0.44);
+        float d = length(max(bd, 0.0)) + min(max(bd.x, bd.y), 0.0) - 0.105;
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
+        }
+        return;
+    }
+
     // kind == 0: Euclidean-normalized G2 squircle / rounded rect
     vec2 half_sz = pr.rect.zw * 0.5;
     vec2 center = pr.rect.xy + half_sz;
