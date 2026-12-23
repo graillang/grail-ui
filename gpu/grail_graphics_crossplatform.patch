@@ -1,0 +1,351 @@
+--- a/include/grail/grail_rhi.h	2026-12-22 17:47:35.806001122 +0000
++++ b/include/grail/grail_rhi.h	2026-12-23 17:44:41.574676822 +0000
+@@ -50,7 +50,9 @@
+     GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
+     GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
+     GR_DEVICE_CAPTURE = 1u << 5,      /* enable RenderDoc/PIX/RGP-friendly markers */
+-    GR_DEVICE_SURFACE_WAYLAND = 1u << 6 /* enable native Wayland surface + swapchain extensions */
++    GR_DEVICE_SURFACE_WAYLAND = 1u << 6, /* enable native Wayland surface + swapchain extensions */
++    GR_DEVICE_SURFACE_WIN32   = 1u << 7, /* enable native Win32 surface + swapchain extensions */
++    GR_DEVICE_SURFACE_METAL   = 1u << 8  /* enable native Metal (MoltenVK) surface + swapchain extensions */
+ } gr_device_flags;
+ 
+ typedef struct gr_device_desc {
+@@ -656,7 +658,9 @@
+ 
+ typedef enum gr_native_surface_kind {
+     GR_NATIVE_SURFACE_NONE = 0,
+-    GR_NATIVE_SURFACE_WAYLAND = 1 /* display = wl_display*, surface = wl_surface* */
++    GR_NATIVE_SURFACE_WAYLAND = 1, /* display = wl_display*, surface = wl_surface* */
++    GR_NATIVE_SURFACE_WIN32   = 2, /* display = HINSTANCE, surface = HWND */
++    GR_NATIVE_SURFACE_METAL   = 3  /* display = optional, surface = CAMetalLayer* */
+ } gr_native_surface_kind;
+ 
+ typedef struct gr_native_swapchain_desc {
+--- a/src/grail_null.c	2026-12-22 17:47:35.810407934 +0000
++++ b/src/grail_null.c	2026-12-23 17:44:41.577446713 +0000
+@@ -2201,7 +2201,11 @@
+     *out_swapchain = GR_NULL_HANDLE;
+     if (desc->head.size != sizeof(gr_native_swapchain_desc))
+         return GR_ERROR_VERSION_MISMATCH;
+-    if (desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND || !desc->display || !desc->surface)
++    if ((desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND &&
++         desc->surface_kind != GR_NATIVE_SURFACE_WIN32 &&
++         desc->surface_kind != GR_NATIVE_SURFACE_METAL) ||
++        !desc->surface ||
++        (desc->surface_kind != GR_NATIVE_SURFACE_METAL && !desc->display))
+         return GR_ERROR_INVALID_ARGUMENT;
+     if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
+         return GR_ERROR_INVALID_ARGUMENT;
+--- a/src/grail_vk_common.c	2026-12-16 21:59:22.956084012 +0000
++++ b/src/grail_vk_common.c	2026-12-23 17:44:41.574745868 +0000
+@@ -4,18 +4,40 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
++#if defined(_WIN32)
++#  ifndef WIN32_LEAN_AND_MEAN
++#    define WIN32_LEAN_AND_MEAN
++#  endif
++#  include <windows.h>
++#endif
++
+ #if defined(GRAIL_HAVE_VULKAN)
+ 
+ gr_result gr_vk_loader_open(gr_vk_loader *loader)
+ {
+-#if defined(__APPLE__)
+-    /* MoltenVK behind the Vulkan loader: $VULKAN_SDK (the LunarG SDK), dyld's default search
+-     * (Homebrew on Intel), and Homebrew on Apple silicon, whose prefix dyld does not search. */
++#if defined(_WIN32)
++    static const char *kCandidates[] = { "vulkan-1.dll", NULL };
++#elif defined(__APPLE__)
++    /* Prefer bundled MoltenVK beside the binary so macOS packages need no external Vulkan SDK,
++     * then fall back to $VULKAN_SDK and Homebrew's Vulkan loader / MoltenVK installs. */
+     char sdk_loader[512];
+     const char *sdk = getenv("VULKAN_SDK");
+-    const char *kCandidates[] = { sdk_loader, "libvulkan.1.dylib", "/opt/homebrew/lib/libvulkan.1.dylib",
+-                                  "/usr/local/lib/libvulkan.1.dylib", NULL };
+-    snprintf(sdk_loader, sizeof(sdk_loader), "%s/lib/libvulkan.1.dylib", sdk ? sdk : "");
++    const char *kCandidates[] = {
++        "@executable_path/libMoltenVK.dylib",
++        "@loader_path/libMoltenVK.dylib",
++        "libMoltenVK.dylib",
++        sdk_loader,
++        "libvulkan.1.dylib",
++        "/opt/homebrew/lib/libMoltenVK.dylib",
++        "/usr/local/lib/libMoltenVK.dylib",
++        "/opt/homebrew/lib/libvulkan.1.dylib",
++        "/usr/local/lib/libvulkan.1.dylib",
++        NULL
++    };
++    if (sdk && sdk[0])
++        snprintf(sdk_loader, sizeof(sdk_loader), "%s/lib/libvulkan.1.dylib", sdk);
++    else
++        sdk_loader[0] = '\0';
+ #else
+     static const char *kCandidates[] = { "libvulkan.so.1", "libvulkan.so", NULL };
+ #endif
+@@ -31,29 +53,53 @@
+         return GR_ERROR_UNSUPPORTED;
+     }
+     for (i = 0; kCandidates[i]; ++i) {
+-        void *handle = dlopen(kCandidates[i], RTLD_NOW | RTLD_LOCAL);
+-        void *symbol;
+-        PFN_vkGetInstanceProcAddr gipa;
+-        if (!handle)
+-            continue;
+-        symbol = dlsym(handle, "vkGetInstanceProcAddr");
+-        /* ISO C forbids casting an object pointer to a function pointer; a byte copy through
+-         * same-sized objects is the portable spelling. */
+-        if (sizeof(symbol) != sizeof(gipa)) {
+-            dlclose(handle);
++        PFN_vkGetInstanceProcAddr gipa = NULL;
++        if (!kCandidates[i][0])
+             continue;
++#if defined(_WIN32)
++        {
++            HMODULE mod = LoadLibraryA(kCandidates[i]);
++            FARPROC proc;
++            if (!mod)
++                continue;
++            proc = GetProcAddress(mod, "vkGetInstanceProcAddr");
++            if (!proc || sizeof(proc) != sizeof(gipa)) {
++                FreeLibrary(mod);
++                continue;
++            }
++            memcpy(&gipa, &proc, sizeof(gipa));
++            if (!gipa) {
++                FreeLibrary(mod);
++                continue;
++            }
++            loader->library = (void *)mod;
+         }
+-        memcpy(&gipa, &symbol, sizeof(gipa));
+-        if (!gipa) {
+-            dlclose(handle);
+-            continue;
++#else
++        {
++            void *handle = dlopen(kCandidates[i], RTLD_NOW | RTLD_LOCAL);
++            void *symbol;
++            if (!handle)
++                continue;
++            symbol = dlsym(handle, "vkGetInstanceProcAddr");
++            /* ISO C forbids casting an object pointer to a function pointer; a byte copy through
++             * same-sized objects is the portable spelling. */
++            if (sizeof(symbol) != sizeof(gipa)) {
++                dlclose(handle);
++                continue;
++            }
++            memcpy(&gipa, &symbol, sizeof(gipa));
++            if (!gipa) {
++                dlclose(handle);
++                continue;
++            }
++            loader->library = handle;
+         }
+-        loader->library = handle;
++#endif
+         loader->gipa = gipa;
+         snprintf(loader->path, sizeof(loader->path), "%s", kCandidates[i]);
+         return GR_OK;
+     }
+-    snprintf(loader->path, sizeof(loader->path), "%s", "no libvulkan.so.1");
++    snprintf(loader->path, sizeof(loader->path), "%s", "no vulkan loader");
+     return GR_ERROR_UNSUPPORTED;
+ }
+ 
+--- a/src/grail_vk_common.h	2026-12-16 21:59:22.953516076 +0000
++++ b/src/grail_vk_common.h	2026-12-23 17:44:41.574708535 +0000
+@@ -13,8 +13,10 @@
+ #include "grail_internal.h"
+ #include "../include/grail/grail_backend_vulkan.h"
+ 
+-#if !defined(_WIN32) && defined(__has_include)
+-#  include <dlfcn.h>
++#if defined(__has_include)
++#  if !defined(_WIN32)
++#    include <dlfcn.h>
++#  endif
+ #  if __has_include(<vulkan/vulkan.h>)
+ #    define GRAIL_HAVE_VULKAN 1
+ #    include <vulkan/vulkan.h>
+--- a/src/grail_vulkan.c	2026-12-22 17:47:35.865238594 +0000
++++ b/src/grail_vulkan.c	2026-12-23 17:44:41.577259383 +0000
+@@ -168,7 +168,7 @@
+     int has_incremental_present;
+ } gr_vk_dev;
+ 
+-/* Wayland surface creation ABI without requiring <wayland-client.h>. */
++/* Native surface creation ABIs without requiring platform headers. */
+ typedef struct gr_vk_wayland_surface_create_info {
+     VkStructureType sType;
+     const void *pNext;
+@@ -179,6 +179,25 @@
+ typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_wayland_surface)(
+     VkInstance, const gr_vk_wayland_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
+ 
++typedef struct gr_vk_win32_surface_create_info {
++    VkStructureType sType;
++    const void *pNext;
++    VkFlags flags;
++    void *hinstance;
++    void *hwnd;
++} gr_vk_win32_surface_create_info;
++typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_win32_surface)(
++    VkInstance, const gr_vk_win32_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
++
++typedef struct gr_vk_metal_surface_create_info {
++    VkStructureType sType;
++    const void *pNext;
++    VkFlags flags;
++    const void *pLayer;
++} gr_vk_metal_surface_create_info;
++typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_metal_surface)(
++    VkInstance, const gr_vk_metal_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
++
+ typedef struct gr_vk_buffer {
+     gr_vk_dev *device;
+     VkBuffer buffer;
+@@ -821,6 +840,12 @@
+         } else if (desc->flags & GR_DEVICE_SURFACE_WAYLAND) {
+             extensions[extension_count++] = "VK_KHR_surface";
+             extensions[extension_count++] = "VK_KHR_wayland_surface";
++        } else if (desc->flags & GR_DEVICE_SURFACE_WIN32) {
++            extensions[extension_count++] = "VK_KHR_surface";
++            extensions[extension_count++] = "VK_KHR_win32_surface";
++        } else if (desc->flags & GR_DEVICE_SURFACE_METAL) {
++            extensions[extension_count++] = "VK_KHR_surface";
++            extensions[extension_count++] = "VK_EXT_metal_surface";
+         }
+         if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
+                                   extension_count, &dev->instance, &api) != GR_OK) {
+@@ -986,9 +1011,9 @@
+     enable12.descriptorBindingPartiallyBound = VK_TRUE;
+     enable12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+     enable12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+-    enable12.shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
+-    enable12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
+-    enable12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
++    enable12.shaderStorageImageArrayNonUniformIndexing = f12.shaderStorageImageArrayNonUniformIndexing;
++    enable12.descriptorBindingStorageBufferUpdateAfterBind = f12.descriptorBindingStorageBufferUpdateAfterBind;
++    enable12.descriptorBindingStorageImageUpdateAfterBind = f12.descriptorBindingStorageImageUpdateAfterBind;
+     enable12.bufferDeviceAddress = VK_TRUE;
+     enable12.timelineSemaphore = VK_TRUE;
+     enable12.scalarBlockLayout = VK_TRUE;
+@@ -1029,7 +1054,8 @@
+     /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
+      * even resolve — which is how this was found: every surface function returned NULL and the
+      * swapchain reported UNSUPPORTED with no further explanation. */
+-    if (!gr_handle_is_null(desc->window) || (desc->flags & GR_DEVICE_SURFACE_WAYLAND)) {
++    if (!gr_handle_is_null(desc->window) ||
++        (desc->flags & (GR_DEVICE_SURFACE_WAYLAND | GR_DEVICE_SURFACE_WIN32 | GR_DEVICE_SURFACE_METAL))) {
+         PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
+             (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
+         uint32_t ext_count = 0, k;
+@@ -3188,7 +3214,8 @@
+     info.imageExtent = extent;
+     info.imageArrayLayers = 1;
+     /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
+-    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
++    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
++                      (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+     info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+     info.preTransform = caps.currentTransform;
+     {
+@@ -3345,27 +3372,24 @@
+ {
+     gr_vk_dev *dev = vk_device_of(device_handle);
+     gr_vk_swap *swap;
+-    gr_pfn_vk_create_wayland_surface create_wl;
+-    gr_vk_wayland_surface_create_info wl_info;
+     gr_result status;
+     gr_handle handle;
++    VkResult vr = VK_ERROR_INITIALIZATION_FAILED;
+ 
+     if (!dev || !desc || !out_swapchain)
+         return GR_ERROR_INVALID_ARGUMENT;
+     *out_swapchain = GR_NULL_HANDLE;
+     if (desc->head.size != sizeof(gr_native_swapchain_desc))
+         return GR_ERROR_VERSION_MISMATCH;
+-    if (desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND || !desc->display || !desc->surface)
++    if (!desc->surface)
++        return GR_ERROR_INVALID_ARGUMENT;
++    if ((desc->surface_kind == GR_NATIVE_SURFACE_WAYLAND || desc->surface_kind == GR_NATIVE_SURFACE_WIN32) &&
++        !desc->display)
++        return GR_ERROR_INVALID_ARGUMENT;
++    if (desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND &&
++        desc->surface_kind != GR_NATIVE_SURFACE_WIN32 &&
++        desc->surface_kind != GR_NATIVE_SURFACE_METAL)
+         return GR_ERROR_INVALID_ARGUMENT;
+-
+-    {
+-        PFN_vkVoidFunction fn = dev->loader.gipa(dev->instance, "vkCreateWaylandSurfaceKHR");
+-        create_wl = NULL;
+-        if (fn && sizeof(fn) == sizeof(create_wl))
+-            memcpy(&create_wl, &fn, sizeof(create_wl));
+-    }
+-    if (!create_wl)
+-        return GR_ERROR_UNSUPPORTED;
+ 
+     swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
+     if (!swap)
+@@ -3378,11 +3402,52 @@
+     swap->want_format = desc->format;
+     swap->owned_by_sdl = 0;
+ 
+-    memset(&wl_info, 0, sizeof(wl_info));
+-    wl_info.sType = (VkStructureType)1000006000; /* VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR */
+-    wl_info.display = desc->display;
+-    wl_info.surface = desc->surface;
+-    if (create_wl(dev->instance, &wl_info, NULL, &swap->surface) != VK_SUCCESS) {
++    if (desc->surface_kind == GR_NATIVE_SURFACE_WAYLAND) {
++        gr_pfn_vk_create_wayland_surface create_wl = NULL;
++        gr_vk_wayland_surface_create_info wl_info;
++        PFN_vkVoidFunction fn = dev->loader.gipa(dev->instance, "vkCreateWaylandSurfaceKHR");
++        if (fn && sizeof(fn) == sizeof(create_wl))
++            memcpy(&create_wl, &fn, sizeof(create_wl));
++        if (!create_wl) {
++            free(swap);
++            return GR_ERROR_UNSUPPORTED;
++        }
++        memset(&wl_info, 0, sizeof(wl_info));
++        wl_info.sType = (VkStructureType)1000006000; /* VK_STRUCTURE_TYPE_WAYLAND_SURFACE_CREATE_INFO_KHR */
++        wl_info.display = desc->display;
++        wl_info.surface = desc->surface;
++        vr = create_wl(dev->instance, &wl_info, NULL, &swap->surface);
++    } else if (desc->surface_kind == GR_NATIVE_SURFACE_WIN32) {
++        gr_pfn_vk_create_win32_surface create_w32 = NULL;
++        gr_vk_win32_surface_create_info w32_info;
++        PFN_vkVoidFunction fn = dev->loader.gipa(dev->instance, "vkCreateWin32SurfaceKHR");
++        if (fn && sizeof(fn) == sizeof(create_w32))
++            memcpy(&create_w32, &fn, sizeof(create_w32));
++        if (!create_w32) {
++            free(swap);
++            return GR_ERROR_UNSUPPORTED;
++        }
++        memset(&w32_info, 0, sizeof(w32_info));
++        w32_info.sType = (VkStructureType)1000009000; /* VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR */
++        w32_info.hinstance = desc->display;
++        w32_info.hwnd = desc->surface;
++        vr = create_w32(dev->instance, &w32_info, NULL, &swap->surface);
++    } else if (desc->surface_kind == GR_NATIVE_SURFACE_METAL) {
++        gr_pfn_vk_create_metal_surface create_mtl = NULL;
++        gr_vk_metal_surface_create_info mtl_info;
++        PFN_vkVoidFunction fn = dev->loader.gipa(dev->instance, "vkCreateMetalSurfaceEXT");
++        if (fn && sizeof(fn) == sizeof(create_mtl))
++            memcpy(&create_mtl, &fn, sizeof(create_mtl));
++        if (!create_mtl) {
++            free(swap);
++            return GR_ERROR_UNSUPPORTED;
++        }
++        memset(&mtl_info, 0, sizeof(mtl_info));
++        mtl_info.sType = (VkStructureType)1000217000; /* VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT */
++        mtl_info.pLayer = desc->surface;
++        vr = create_mtl(dev->instance, &mtl_info, NULL, &swap->surface);
++    }
++    if (vr != VK_SUCCESS) {
+         free(swap);
+         return GR_ERROR_BACKEND;
+     }

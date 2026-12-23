@@ -1,5 +1,21 @@
 module ui_access;
 
+// One visual line, including a final hard break if present. Each length
+// counts bytes for one selectable unit. Pass CRLF as one unit.
+pub struct TextRun { pub lengths: []u8 }
+
+pub enum Role {
+    Label,
+    Image,
+    Button,
+    Option,
+    Heading,
+    Editor,
+    Status
+}
+
+@if target.os == .linux {
+
 // Linux x86_64. AccessKit C 0.24.0; load only an explicitly trusted build.
 extern "C" lib "c" fn dlopen(path: CStr, flags: i32) -> u64;
 extern "C" lib "c" fn dlsym(lib: u64, name: CStr) -> CMutPtr;
@@ -45,10 +61,6 @@ extern "C" fn deliver(slot: u64) -> u64 {
     }
 }
 
-// One visual line, including a final hard break if present. Each length
-// counts bytes for one selectable unit. Pass CRLF as one unit.
-pub struct TextRun { pub lengths: []u8 }
-
 $c struct Selection { anchor: u64, start: u64, focus: u64, end: u64 }
 
 fn selection(value: &str, runs: &[TextRun], anchor: u64, caret: u64, parent: u64) -> Selection? {
@@ -72,15 +84,6 @@ fn selection(value: &str, runs: &[TextRun], anchor: u64, caret: u64, parent: u64
     Some(sel)
 }
 
-pub enum Role {
-    Label,
-    Image,
-    Button,
-    Option,
-    Heading,
-    Editor,
-    Status
-}
 fn role_id(role: Role) -> u8 {
     match role {
         .Label => 3,
@@ -401,4 +404,26 @@ impl Bridge {
         }
         self.adapter = 0;
     }
+}
+
+}
+
+@if target.os != .linux {
+pub struct Bridge {
+    _unused: u8 = 0
+}
+
+pub fn open(_path: &str) -> Bridge? {
+    None
+}
+
+impl Bridge {
+    pub fn requested(&self) -> bool { false }
+    pub fn begin(&mut self, _title: &str, _focused: bool) -> bool { false }
+    pub fn item(&mut self, _role: Role, _label: &str, _value: &str, _focused: bool, _x: f64, _y: f64, _w: f64, _h: f64) {}
+    pub fn editor(&mut self, _label: &str, _value: &str, _focused: bool, _x: f64, _y: f64, _w: f64, _h: f64,
+        _runs: &[TextRun], _anchor: u64, _caret: u64) {}
+    pub fn finish(&mut self) {}
+    pub fn close(&mut self) {}
+}
 }

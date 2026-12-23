@@ -8,13 +8,15 @@
 #include "grail/grail_rhi.h"
 #include "grail/grail_shader.h"
 
-#include <dirent.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
 #include <math.h>
+#if defined(__linux__)
+#include <dirent.h>
+#include <sys/types.h>
 #include <sys/sysmacros.h>
+#endif
 
 #define GUI_MAX_PRIMS   32768u
 #define GUI_MAX_GLASS   256u
@@ -134,6 +136,10 @@ static void rgb_to_f(uint32_t rgb, float out[3])
 /* Pre-instance Vulkan ICD narrowing matching Linux DRM dev_t (from linux-dmabuf-v1). */
 void gui_vk_select_icd_for_drm(uint64_t drm_dev)
 {
+#if !defined(__linux__)
+    (void)drm_dev;
+    return;
+#else
     unsigned int maj, min_num;
     char sys_path[128], buf[64];
     FILE *f;
@@ -174,6 +180,7 @@ void gui_vk_select_icd_for_drm(uint64_t drm_dev)
     closedir(dir);
     if (chosen[0] != '\0')
         setenv("VK_DRIVER_FILES", chosen, 0);
+#endif
 }
 
 static gr_handle create_shader_blob(gr_handle dev, const unsigned char *spv, size_t spv_len,
@@ -419,7 +426,13 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     memset(&dd, 0, sizeof(dd));
     dd.head.size = sizeof(dd);
     dd.backend = GR_BACKEND_VULKAN;
+#if defined(_WIN32)
+    dd.flags = GR_DEVICE_SURFACE_WIN32 | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+#elif defined(__APPLE__)
+    dd.flags = GR_DEVICE_SURFACE_METAL | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+#else
     dd.flags = GR_DEVICE_SURFACE_WAYLAND | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+#endif
     dd.app_name = s_str("borg-ui");
     if (pipeline_cache_path && pipeline_cache_path[0])
         dd.pipeline_cache_path = s_str(pipeline_cache_path);
@@ -430,7 +443,13 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
 
     memset(&sd, 0, sizeof(sd));
     sd.head.size = sizeof(sd);
+#if defined(_WIN32)
+    sd.surface_kind = GR_NATIVE_SURFACE_WIN32;
+#elif defined(__APPLE__)
+    sd.surface_kind = GR_NATIVE_SURFACE_METAL;
+#else
     sd.surface_kind = GR_NATIVE_SURFACE_WAYLAND;
+#endif
     sd.alpha_mode = transparent ? GR_ALPHA_PREMULTIPLIED : GR_ALPHA_OPAQUE;
     sd.display = wl_display;
     sd.surface = wl_surface;

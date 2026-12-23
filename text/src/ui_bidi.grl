@@ -13,7 +13,19 @@ module ui_bidi;
     fn close_library(lib: CPtr) { unsafe { FreeLibrary(lib); } }
 }
 
-@if target.os != .windows {
+@if target.os == .macos {
+    extern "C" lib "c" fn dlopen(path: CStr, mode: i32) -> CPtr;
+    extern "C" lib "c" fn dlsym(lib: CPtr, symbol: CStr) -> CMutPtr;
+    extern "C" lib "c" fn dlclose(lib: CPtr) -> i32;
+
+    fn open_library() -> CPtr {
+        unsafe { dlopen("libfribidi.0.dylib\0".cstr(), 2) }
+    }
+    fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { dlsym(lib, name) } }
+    fn close_library(lib: CPtr) { unsafe { dlclose(lib); } }
+}
+
+@if target.os == .linux {
     extern "C" lib "dl" fn dlopen(path: CStr, mode: i32) -> CPtr;
     extern "C" lib "dl" fn dlsym(lib: CPtr, symbol: CStr) -> CMutPtr;
     extern "C" lib "dl" fn dlclose(lib: CPtr) -> i32;
