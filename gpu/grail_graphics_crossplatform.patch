@@ -257,7 +257,17 @@
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -3188,7 +3217,8 @@
+@@ -3146,7 +3175,8 @@
+ 
+     /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
+      * whatever is first. */
+-    if (dev->surface_formats(dev->physical, swap->surface, &format_count, formats) != VK_SUCCESS ||
++    /* VK_INCOMPLETE is fine: Metal lists more than fit, the common ones first. */
++    if (dev->surface_formats(dev->physical, swap->surface, &format_count, formats) < 0 ||
+         format_count == 0)
+         return GR_ERROR_BACKEND;
+     if (format_count > 32u) format_count = 32u;
+@@ -3188,7 +3218,8 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -267,7 +277,7 @@
      info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
      info.preTransform = caps.currentTransform;
      {
-@@ -3345,27 +3375,24 @@
+@@ -3345,27 +3376,24 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -304,7 +314,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3405,52 @@
+@@ -3378,11 +3406,52 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
