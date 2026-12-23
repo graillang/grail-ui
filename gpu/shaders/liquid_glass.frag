@@ -140,37 +140,43 @@ void main() {
         return;
     }
 
-    // Clamp bevel to element size so compact 34px pills stay jewel-like, not chrome bricks
-    float bevel = min(max(g.optics.z, 1.0), min(g.rect.z, g.rect.w) * 0.32);
+    // Curved glass bevel width (clamped to half the short axis so capsules bend smoothly without folding)
+    float min_dim = min(g.rect.z, g.rect.w);
+    float bevel = min(max(g.optics.z, 1.0), min_dim * 0.46);
     float u = clamp(-d_px / bevel, 0.0, 1.0); // 0 at outer rim, 1 in flat interior
     float inv_u = 1.0 - u;
 
-    // Smooth continuous convex-lens normal (C2 ramp across curved bevel, flat interior plateau)
-    float dome_slope = pow(inv_u, 1.35) * smoothstep(1.0, 0.0, u);
-    vec3 N = normalize(vec3(n2d * dome_slope * 1.15, sqrt(max(0.18, 1.0 - min(0.82, dome_slope * dome_slope * 0.85)))));
+    // Continuous convex squircle dome normal (steep optical bend along the curved bevel, flat plateau inside)
+    float dome_slope = pow(inv_u, 1.65);
+    vec3 N = normalize(vec3(n2d * dome_slope * 1.45, sqrt(max(0.12, 1.0 - min(0.88, dome_slope * dome_slope * 0.92)))));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Single unified physical Snell refraction ray (bounded to ~8-11px at rim, zero double-vision ghosting!)
+    // Unified single-ray Liquid Glass optical lensing (ZERO double-vision ghosting):
+    // 1) Strong inward curved-edge refraction bending background content around the rounded glass bevel
+    // 2) Subtle convex magnification across the glass body pulling rays gently toward the local center
     float ior = max(g.shadow.w, 1.0);
-    vec3 refr = refract(-V, N, 1.0 / ior);
-    float refr_amp = min(g.optics.w * 0.62, bevel * 0.65);
-    vec2 refr_px = refr.xy * refr_amp * smoothstep(1.0, 0.0, u);
-    vec2 base_off = refr_px / pc.viewport;
+    float ior_gain = clamp((ior - 1.0) / 0.48, 0.25, 1.6);
+    float edge_bend = pow(inv_u, 1.85);
+    vec2 refr_px = -n2d * (g.optics.w * 1.25 * ior_gain) * edge_bend;
 
-    // Continuous single-ray mip transition: subtly clearer optical lensing in the curved bevel,
-    // transitioning smoothly into frosted crystal across the flat interior (same ray, zero ghosting).
+    vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
+    vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz; // -1..+1
+    vec2 mag_px = -local_rel * min(half_sz * 0.075, vec2(6.5)) * (0.35 + 0.65 * u);
+    vec2 base_off = (refr_px + mag_px) / pc.viewport;
+
+    // Continuous single-ray clarity: crisp optical glass in the curved bevel lip,
+    // transitioning smoothly into frosted crystal in the flat interior behind text/controls.
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float bevel_clear = smoothstep(0.65, 0.0, u);
-    float eff_mip = mix(max_mip, max(max_mip * 0.45, 0.60), bevel_clear * 0.72);
+    float eff_mip = mix(0.06, max_mip * 0.88, smoothstep(0.16, 0.86, u));
 
-    // Subtle edge-localized prismatic RGB chromatic dispersion along the same refracted ray
+    // Edge-localized prismatic RGB chromatic dispersion along the same unified refracted ray
     float disp = g.look.x * inv_u * inv_u;
     vec3 bg_lin;
     float bg_a;
     if (g.optics.w > 0.05 && disp > 0.002) {
-        vec2 off_r = base_off * (1.0 + disp * 0.28);
+        vec2 off_r = base_off * (1.0 + disp * 0.42);
         vec2 off_g = base_off;
-        vec2 off_b = base_off * (1.0 - disp * 0.28);
+        vec2 off_b = base_off * (1.0 - disp * 0.42);
         vec4 rg = sample_mip_rgba(uv0 + off_g, eff_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
         bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, eff_mip)).r;
@@ -186,16 +192,18 @@ void main() {
         bg_lin = unpremul_lin(rg);
     }
 
-    // Gentle luminance compression keeps overlay text crisp while letting curved-bevel refraction stay luminous
+    // Keep refracted content visibly luminous in the optical bevel while protecting foreground text contrast inside
     float bg_luma = dot(bg_lin, vec3(0.2126, 0.7152, 0.0722));
     float bg_mx = max(bg_lin.r, max(bg_lin.g, bg_lin.b));
     float bg_mn = min(bg_lin.r, min(bg_lin.g, bg_lin.b));
     float bg_sat = (bg_mx - bg_mn) / max(bg_mx, 1e-4);
-    vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(5.0, 1.25, smoothstep(0.25, 0.60, bg_sat)));
+    float luma_k = mix(1.5, 4.0, smoothstep(0.12, 0.78, u));
+    vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(luma_k, 1.15, smoothstep(0.25, 0.60, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
-    // Linear smoked-glass body tint (luminous frosted crystal, no flat top sheen)
-    vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
+    // Clearer optical crystal along the curved bevel lip, full smoked body tint inside for legible labels
+    float eff_tint_a = g.tint.a * mix(0.46, 1.0, smoothstep(0.06, 0.74, u));
+    vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
 
     // Monotonic Fresnel bevel + razor-thin 1px outer catchlight (zero double-rim, zero dark trough)
     float rim_band   = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
