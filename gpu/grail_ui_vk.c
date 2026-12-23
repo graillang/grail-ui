@@ -911,7 +911,7 @@ void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
     dst->look[3] = g->rim_strength;
     dst->shadow[0] = g->shadow_px;
     dst->shadow[1] = g->shadow_alpha;
-    dst->shadow[2] = 0.0f;
+    dst->shadow[2] = g->opacity;
     dst->shadow[3] = g->ior;
     dst->light[0] = g->light_x;
     dst->light[1] = g->light_y;

@@ -7,7 +7,7 @@ struct GlassInst {
     vec4 tint;      // linear r, g, b, tint_alpha
     vec4 optics;    // radius, squircle_n, bevel_px, refraction_px
     vec4 look;      // dispersion, vibrancy, blur_mix, rim_strength
-    vec4 shadow;    // shadow_px, shadow_alpha, _pad, ior
+    vec4 shadow;    // shadow_px, shadow_alpha, opacity, ior
     vec4 light;     // light_x, light_y, light_strength, _pad
 };
 

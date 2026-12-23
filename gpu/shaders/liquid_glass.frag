@@ -7,7 +7,7 @@ struct GlassInst {
     vec4 tint;      // linear r, g, b, tint_alpha
     vec4 optics;    // radius, squircle_n, bevel_px, refraction_px
     vec4 look;      // dispersion, vibrancy, blur_mix, rim_strength
-    vec4 shadow;    // shadow_px, shadow_alpha, _pad, ior
+    vec4 shadow;    // shadow_px, shadow_alpha, opacity, ior
     vec4 light;     // light_x, light_y, light_strength, _pad
 };
 
@@ -111,11 +111,11 @@ void main() {
     float d_px = d_raw / max(glen_unit, 0.74);
 
     // Downward contact shadow
-    float cov = 1.0 - smoothstep(-0.7, 0.7, d_px);
+    float cov = (1.0 - smoothstep(-0.7, 0.7, d_px)) * g.shadow.z;
     float sh_r = max(g.shadow.x, 4.0);
     float d_sh = max(eval_sdf_raw(g, v_pos - vec2(0.0, sh_r * 0.34)) / max(glen_unit, 0.74), 0.0) / sh_r;
     float sh_a = g.shadow.y * exp(-1.6 * d_sh * d_sh) * (1.0 - smoothstep(0.9, 1.55, d_sh))
-               * mix(0.22, 1.0, smoothstep(-0.55, 0.45, n2d.y));
+               * mix(0.22, 1.0, smoothstep(-0.55, 0.45, n2d.y)) * g.shadow.z;
     if (cov <= 0.001 && sh_a <= 0.002) discard;
 
     float dither = ign_dither(gl_FragCoord.xy) / 255.0;
