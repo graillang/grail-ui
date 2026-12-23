@@ -151,23 +151,23 @@ void main() {
     vec3 N = normalize(vec3(n2d * dome_slope * 1.45, sqrt(max(0.12, 1.0 - min(0.88, dome_slope * dome_slope * 0.92)))));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Unified single-ray Liquid Glass optical lensing (ZERO double-vision ghosting):
-    // 1) Strong inward curved-edge refraction bending background content around the rounded glass bevel
-    // 2) Subtle convex magnification across the glass body pulling rays gently toward the local center
+    // Unified single-ray non-folding Liquid Glass optical lensing:
+    // Clamping max_bend <= 0.44 * bevel guarantees dy_sample/dy >= 0.12 > 0 everywhere,
+    // so text smoothly curves and stretches along the rounded edge without ever folding/inverting!
     float ior = max(g.shadow.w, 1.0);
-    float ior_gain = clamp((ior - 1.0) / 0.48, 0.25, 1.6);
-    float edge_bend = pow(inv_u, 1.85);
-    vec2 refr_px = -n2d * (g.optics.w * 1.25 * ior_gain) * edge_bend;
+    float ior_gain = clamp((ior - 1.0) / 0.48, 0.25, 1.4);
+    float max_bend = min(g.optics.w * ior_gain, bevel * 0.44);
+    float edge_bend = inv_u * inv_u;
+    vec2 refr_px = -n2d * max_bend * edge_bend;
 
     vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
     vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz; // -1..+1
-    vec2 mag_px = -local_rel * min(half_sz * 0.075, vec2(6.5)) * (0.35 + 0.65 * u);
+    vec2 mag_px = -local_rel * min(half_sz * 0.065, vec2(5.5)) * (0.35 + 0.65 * u);
     vec2 base_off = (refr_px + mag_px) / pc.viewport;
 
-    // Continuous single-ray clarity: crisp optical glass in the curved bevel lip,
-    // transitioning smoothly into frosted crystal in the flat interior behind text/controls.
+    // Continuous single-ray clarity: clean optical bevel smoothly transitioning into frosted interior.
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float eff_mip = mix(0.06, max_mip * 0.88, smoothstep(0.16, 0.86, u));
+    float eff_mip = mix(0.24, max_mip * 0.88, smoothstep(0.10, 0.84, u));
 
     // Edge-localized prismatic RGB chromatic dispersion along the same unified refracted ray
     float disp = g.look.x * inv_u * inv_u;
@@ -206,14 +206,13 @@ void main() {
     float tint_luma = dot(g.tint.rgb, vec3(0.2126, 0.7152, 0.0722));
     float comp_luma = dot(bg_comp, vec3(0.2126, 0.7152, 0.0722));
     float bright_bg = smoothstep(tint_luma * 0.90, tint_luma * 2.2 + 0.008, comp_luma);
-    float bevel_tint_mul = mix(1.0, 0.56, bright_bg);
+    float bevel_tint_mul = mix(1.0, 0.72, bright_bg);
     float eff_tint_a = g.tint.a * mix(bevel_tint_mul, 1.0, smoothstep(0.06, 0.72, u));
     vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
 
-    // Monotonic Fresnel bevel + razor-thin 1px outer catchlight + subtle curved-bevel light guide
-    float rim_band    = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
-    float bevel_glow  = exp(min(d_px, 0.0) * 0.34) * 0.088;
-    float inner_sheen = pow(inv_u, 2.0) * 0.014;
+    // Clean razor-thin 1px specular rim + tight delicate lip glint (no chalky inner white fog!)
+    float rim_band   = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
+    float bevel_glow = exp(min(d_px, 0.0) * 0.88) * 0.026;
 
     vec2 L1 = normalize(vec2(-0.62, -0.78));
     vec2 L2 = normalize(vec2( 0.58,  0.81));
@@ -241,22 +240,21 @@ void main() {
     float tx = clamp((v_pos.x - g.rect.x) / g.rect.z, 0.0, 1.0);
     float top_run = mix(1.0, 0.30, smoothstep(0.02, 0.70, tx));
     float bot_run = mix(0.30, 1.0, smoothstep(0.30, 0.98, tx));
-    float rim_profile = 0.070
-        + pow(a1, 2.4) * 0.34 * top_run + smoothstep(0.84, 0.99, a1) * 0.58
-        + pow(a2, 2.8) * 0.30 * bot_run + smoothstep(0.84, 0.99, a2) * 0.32
-        + 0.32 * spec_cursor;
+    float rim_profile = 0.058
+        + pow(a1, 2.4) * 0.24 * top_run + smoothstep(0.86, 0.99, a1) * 0.34
+        + pow(a2, 2.8) * 0.20 * bot_run + smoothstep(0.86, 0.99, a2) * 0.22
+        + 0.22 * spec_cursor;
 
     // Neutral rim that takes on the hue of coloured light just outside the glass (aurora -> bottom lip)
     vec3 probe = unpremul_lin(sample_mip_rgba(uv0 + n2d * 14.0 / pc.viewport, 1.5));
     float env_l = max(dot(probe, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
     float env_k = clamp(14.0 * (env_l - 0.012), 0.0, 0.85);
     vec3 rim_col = mix(vec3(0.93, 0.89, 0.87), min(probe / env_l, vec3(3.6)) * 0.55, env_k);
-    rim_profile *= 1.0 + 5.0 * env_k * env_l;
+    rim_profile *= 1.0 + 4.0 * env_k * env_l;
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
-        bevel_glow * (0.34 + 0.66 * (lobe_tl + lobe_br + lobe_tr * 0.6 + lobe_bl * 0.5) + 0.45 * spec_cursor) +
-        inner_sheen * (0.70 + 0.30 * (lobe_tl + lobe_br)) +
-        fresnel * (0.05 + 0.14 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
+        bevel_glow * (0.28 + 0.72 * (lobe_tl + lobe_br + lobe_tr * 0.5 + lobe_bl * 0.4) + 0.35 * spec_cursor) +
+        fresnel * (0.008 + 0.028 * (lobe_tl + lobe_br + lobe_tr * 0.4) + 0.04 * spec_cursor)
     ) * g.look.w;
 
     vec3 final_lin = body_lin + caustic;
