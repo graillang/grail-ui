@@ -114,7 +114,7 @@ void main() {
     float cov = 1.0 - smoothstep(-0.7, 0.7, d_px);
     float sh_r = max(g.shadow.x, 4.0);
     float d_sh = max(eval_sdf_raw(g, v_pos - vec2(0.0, sh_r * 0.34)) / max(glen_unit, 0.74), 0.0) / sh_r;
-    float sh_a = g.shadow.y * exp(-1.6 * d_sh * d_sh) * smoothstep(1.55, 0.9, d_sh)
+    float sh_a = g.shadow.y * exp(-1.6 * d_sh * d_sh) * (1.0 - smoothstep(0.9, 1.55, d_sh))
                * mix(0.22, 1.0, smoothstep(-0.55, 0.45, n2d.y));
     if (cov <= 0.001 && sh_a <= 0.002) discard;
 
@@ -127,7 +127,7 @@ void main() {
         // Coloured light (aurora) is spared, neutral text is not
         float chroma = max(under_lin.r, max(under_lin.g, under_lin.b)) - min(under_lin.r, min(under_lin.g, under_lin.b));
         sh_a *= 1.0 - 0.9 * smoothstep(0.004, 0.05, chroma);
-        under = vec4(clamp(lin_to_srgb(under_lin) + dither, vec3(0.0), vec3(1.0)) * da * (1.0 - sh_a), sh_a + da * (1.0 - sh_a));
+        under = vec4(clamp(lin_to_srgb(under_lin) + dither, vec3(0.0), vec3(1.0)) * da * (1.0 - sh_a), clamp(sh_a + da * (1.0 - sh_a), 0.0, 1.0));
     }
     if (cov <= 0.001) {
         // The glass pass overwrites, so a shadow must not repaint a neighbouring panel with bare scene
