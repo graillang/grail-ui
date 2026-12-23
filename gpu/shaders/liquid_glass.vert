@@ -20,8 +20,8 @@ layout(push_constant) uniform Push {
     uint buf_idx;
     uint base_inst;
     uint scene_tex;
-    uint blur_tight_tex;
-    uint blur_frost_tex;
+    uint blur_tex;
+    uint panel_count;
     uint _pad0;
 } pc;
 
@@ -38,7 +38,7 @@ void main() {
     vec2 c = corners[gl_VertexIndex];
     vec2 bmin = g.rect.xy;
     vec2 bmax = g.rect.xy + g.rect.zw;
-    float pad = max(g.shadow.x * 2.2, 6.0) + 6.0;
+    float pad = max(g.shadow.x, 4.0) * 1.9 + 2.0;  // shadow reach in liquid_glass.frag
     vec2 p = bmin - vec2(pad) + c * ((bmax - bmin) + vec2(pad * 2.0));
     vec2 ndc = (p / pc.viewport) * 2.0 - 1.0;
     gl_Position = vec4(ndc, 0.0, 1.0);

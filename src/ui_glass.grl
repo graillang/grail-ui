@@ -5,10 +5,10 @@ use ui_paint;
 
 // Centralized surface opacity / translucency tokens — edit here to tune the whole app at once.
 pub const WINDOW_ALPHA: f64 = 0.84;      // Translucent window backdrop canvas (1.0 = opaque)
-pub const GLASS_DOCK_TINT: f64 = 0.46;   // Floating composer dock smoked-glass fill
-pub const GLASS_SHEET_TINT: f64 = 0.60;  // Floating header & popover smoked-glass fill
-pub const GLASS_DOCK_RIM: f64 = 0.48;    // Floating composer dock outer specular rim opacity
-pub const GLASS_SHEET_RIM: f64 = 0.44;   // Floating header & popover outer specular rim opacity
+pub const GLASS_DOCK_TINT: f64 = 0.46;   // Composer dock absorption density (light removed, never added; 0.80+ fades to opaque paint)
+pub const GLASS_SHEET_TINT: f64 = 0.60;  // Header & popover absorption density
+pub const GLASS_DOCK_RIM: f64 = 0.50;    // Composer dock rim light strength
+pub const GLASS_SHEET_RIM: f64 = 0.46;   // Header & popover rim light strength
 pub const POPOVER_FILL_TOP: f64 = 0.76;  // Floating popover card top fill (Team / Picker)
 pub const POPOVER_FILL_BOT: f64 = 0.82;  // Floating popover card bottom fill
 pub const MODAL_FILL_TOP: f64 = 0.96;    // Modal surface top fill (Settings)
@@ -19,17 +19,17 @@ pub const MODAL_FILL_BOT: f64 = 0.97;    // Modal surface bottom fill
 // Dual-Kawase blur, Snell edge refraction, subtle RGB dispersion, vibrancy,
 // Fresnel + pointer specular rim, and WCAG contrast protection.
 $copy pub struct Material {
-    pub tint_rgb: u64 = 0x181418,
-    pub tint_alpha: f64 = 0.44,
-    pub ior: f64 = 1.48,
-    pub bevel_px: f64 = 18.0,
-    pub refraction_px: f64 = 16.0,
-    pub dispersion: f64 = 0.16,
-    pub vibrancy: f64 = 1.32,
+    pub tint_rgb: u64 = 0x17161a,      // Hue of the absorption; also the paint when tint_alpha >= 0.92
+    pub tint_alpha: f64 = 0.60,
+    pub ior: f64 = 1.50,
+    pub bevel_px: f64 = 27.0,          // Lens radius, capped at half the panel's short side
+    pub refraction_px: f64 = 14.0,     // How far outside the rim the lip can see
+    pub dispersion: f64 = 0.15,
+    pub vibrancy: f64 = 1.28,
     pub blur_mix: f64 = 1.0,
-    pub rim_strength: f64 = 0.64,
+    pub rim_strength: f64 = 0.46,
     pub shadow_px: f64 = 18.0,
-    pub shadow_alpha: f64 = 0.22,
+    pub shadow_alpha: f64 = 0.28,      // Peak opacity just below the panel
     pub squircle_n: f64 = 4.0
 }
 
@@ -37,17 +37,17 @@ $copy pub struct Material {
 // that gathers the ambient bottom mode-color glow into its rounded bevel.
 $no_alloc pub fn dock() -> Material {
     Material {
-        tint_rgb: 0x201a20,
+        tint_rgb: 0x17161a,
         tint_alpha: GLASS_DOCK_TINT,
         ior: 1.50,
-        bevel_px: 22.0,
-        refraction_px: 20.0,
-        dispersion: 0.16,
+        bevel_px: 27.0,
+        refraction_px: 16.0,
+        dispersion: 0.18,
         vibrancy: 1.32,
         blur_mix: 1.0,
         rim_strength: GLASS_DOCK_RIM,
         shadow_px: 20.0,
-        shadow_alpha: 0.22,
+        shadow_alpha: 0.30,
         squircle_n: 4.0
     }
 }
@@ -55,17 +55,17 @@ $no_alloc pub fn dock() -> Material {
 // Floating header bar or side rail.
 $no_alloc pub fn sheet() -> Material {
     Material {
-        tint_rgb: 0x272126,
+        tint_rgb: 0x17161a,
         tint_alpha: GLASS_SHEET_TINT,
-        ior: 1.48,
-        bevel_px: 18.0,
-        refraction_px: 16.0,
-        dispersion: 0.12,
+        ior: 1.50,
+        bevel_px: 27.0,
+        refraction_px: 14.0,
+        dispersion: 0.15,
         vibrancy: 1.28,
         blur_mix: 1.0,
         rim_strength: GLASS_SHEET_RIM,
         shadow_px: 18.0,
-        shadow_alpha: 0.20,
+        shadow_alpha: 0.28,
         squircle_n: 4.0
     }
 }
