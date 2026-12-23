@@ -7,8 +7,8 @@ use ui_paint;
 pub const WINDOW_ALPHA: f64 = 0.84;      // Translucent window backdrop canvas (1.0 = opaque)
 pub const GLASS_DOCK_TINT: f64 = 0.46;   // Composer dock absorption density (light removed, never added; 0.80+ fades to opaque paint)
 pub const GLASS_SHEET_TINT: f64 = 0.60;  // Header & popover absorption density
-pub const GLASS_DOCK_RIM: f64 = 0.50;    // Composer dock rim light strength
-pub const GLASS_SHEET_RIM: f64 = 0.46;   // Header & popover rim light strength
+pub const GLASS_DOCK_RIM: f64 = 0.36;    // Composer dock rim light strength
+pub const GLASS_SHEET_RIM: f64 = 0.34;   // Header & popover rim light strength
 pub const POPOVER_FILL_TOP: f64 = 0.76;  // Floating popover card top fill (Team / Picker)
 pub const POPOVER_FILL_BOT: f64 = 0.82;  // Floating popover card bottom fill
 pub const MODAL_FILL_TOP: f64 = 0.96;    // Modal surface top fill (Settings)
@@ -46,8 +46,8 @@ $no_alloc pub fn dock() -> Material {
         vibrancy: 1.32,
         blur_mix: 1.0,
         rim_strength: GLASS_DOCK_RIM,
-        shadow_px: 20.0,
-        shadow_alpha: 0.30,
+        shadow_px: 18.0,
+        shadow_alpha: 0.18,
         squircle_n: 4.0
     }
 }
@@ -65,9 +65,20 @@ $no_alloc pub fn sheet() -> Material {
         blur_mix: 1.0,
         rim_strength: GLASS_SHEET_RIM,
         shadow_px: 18.0,
-        shadow_alpha: 0.28,
+        shadow_alpha: 0.18,
         squircle_n: 4.0
     }
+}
+
+// Small floating controls: the dock's glass with a rim and shadow in proportion to their size.
+$no_alloc pub fn pill() -> Material {
+    mut m := dock();
+    m.tint_alpha = 0.32;
+    m.refraction_px = 7.0;
+    m.rim_strength = 0.26;
+    m.shadow_px = 9.0;
+    m.shadow_alpha = 0.10;
+    m
 }
 
 // Reduced-transparency accessibility variant: removes refraction/dispersion

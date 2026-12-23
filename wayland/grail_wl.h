@@ -110,6 +110,11 @@ int gui_wl_poll_file_dialog(gui_wl *w, char *out_path, size_t cap);
 
 uint64_t gui_wl_ticks_ns(void);
 
+#if defined(_WIN32)
+/* Desktop notification (none when title is empty) and system chime. */
+void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound);
+#endif
+
 /* Hot-reload helpers: fingerprint the running executable on disk and execv() into it. */
 uint64_t gui_wl_exe_stamp(void);
 void gui_wl_reexec(const char *restore_path);

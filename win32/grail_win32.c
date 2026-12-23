@@ -49,6 +49,7 @@ struct gui_wl {
     int focused;
     int closing;
     int tracking_mouse;
+    int alert_shown;
 
     uint32_t logical_w, logical_h;
     uint32_t pixel_w, pixel_h;
@@ -136,6 +137,55 @@ static wchar_t *utf8_to_utf16_alloc(const char *src, size_t len)
         MultiByteToWideChar(CP_UTF8, 0, src, (int)len, out, need);
     out[need] = L'\0';
     return out;
+}
+
+static void alert_clear(gui_wl *w)
+{
+    NOTIFYICONDATAW n;
+    if (!w->alert_shown)
+        return;
+    memset(&n, 0, sizeof(n));
+    n.cbSize = sizeof(n);
+    n.hWnd = w->hwnd;
+    n.uID = 1;
+    Shell_NotifyIconW(NIM_DELETE, &n);
+    w->alert_shown = 0;
+}
+
+static void copy_wide(wchar_t *dst, size_t cap, const char *utf8)
+{
+    wchar_t *s = utf8_to_utf16_alloc(utf8, strlen(utf8));
+    size_t n = 0;
+    while (s && s[n] && n + 1u < cap) {
+        dst[n] = s[n];
+        n++;
+    }
+    dst[n] = L'\0';
+    free(s);
+}
+
+/* A desktop notification (skipped when the title is empty) and the system chime. */
+void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
+{
+    if (!w)
+        return;
+    if (sound)
+        MessageBeep(MB_ICONASTERISK);
+    if (title && title[0]) {
+        NOTIFYICONDATAW n;
+        alert_clear(w);
+        memset(&n, 0, sizeof(n));
+        n.cbSize = sizeof(n);
+        n.hWnd = w->hwnd;
+        n.uID = 1;
+        n.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+        n.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+        n.dwInfoFlags = NIIF_NOSOUND;
+        copy_wide(n.szTip, sizeof(n.szTip) / sizeof(n.szTip[0]), "Borg");
+        copy_wide(n.szInfoTitle, sizeof(n.szInfoTitle) / sizeof(n.szInfoTitle[0]), title);
+        copy_wide(n.szInfo, sizeof(n.szInfo) / sizeof(n.szInfo[0]), body ? body : "");
+        w->alert_shown = Shell_NotifyIconW(NIM_ADD, &n) ? 1 : 0;
+    }
 }
 
 static float query_window_scale(HWND hwnd)
@@ -497,6 +547,8 @@ static LRESULT CALLBACK grail_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SETFOCUS:
     case WM_KILLFOCUS: {
         gui_wl_event ev;
+        if (msg == WM_SETFOCUS)
+            alert_clear(w);
         w->focused = (msg == WM_SETFOCUS) ? 1 : 0;
         memset(&ev, 0, sizeof(ev));
         ev.kind = GUI_WL_FOCUS;
@@ -812,6 +864,7 @@ void gui_wl_close(gui_wl *w)
 {
     if (!w)
         return;
+    alert_clear(w);
     if (g_active == w)
         g_active = NULL;
     if (w->dlg_thread) {
