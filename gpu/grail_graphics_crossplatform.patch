@@ -1,5 +1,5 @@
---- a/include/grail/grail_rhi.h	2026-12-22 17:47:35.806001122 +0000
-+++ b/include/grail/grail_rhi.h	2026-12-23 17:44:41.574676822 +0000
+--- a/include/grail/grail_rhi.h
++++ b/include/grail/grail_rhi.h
 @@ -50,7 +50,9 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -22,8 +22,8 @@
  } gr_native_surface_kind;
  
  typedef struct gr_native_swapchain_desc {
---- a/src/grail_null.c	2026-12-22 17:47:35.810407934 +0000
-+++ b/src/grail_null.c	2026-12-23 17:44:41.577446713 +0000
+--- a/src/grail_null.c
++++ b/src/grail_null.c
 @@ -2201,7 +2201,11 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -37,8 +37,8 @@
          return GR_ERROR_INVALID_ARGUMENT;
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
---- a/src/grail_vk_common.c	2026-12-16 21:59:22.956084012 +0000
-+++ b/src/grail_vk_common.c	2026-12-23 17:44:41.574745868 +0000
+--- a/src/grail_vk_common.c
++++ b/src/grail_vk_common.c
 @@ -4,18 +4,40 @@
  #include <stdlib.h>
  #include <string.h>
@@ -156,8 +156,8 @@
      return GR_ERROR_UNSUPPORTED;
  }
  
---- a/src/grail_vk_common.h	2026-12-16 21:59:22.953516076 +0000
-+++ b/src/grail_vk_common.h	2026-12-23 17:44:41.574708535 +0000
+--- a/src/grail_vk_common.h
++++ b/src/grail_vk_common.h
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -171,8 +171,8 @@
  #  if __has_include(<vulkan/vulkan.h>)
  #    define GRAIL_HAVE_VULKAN 1
  #    include <vulkan/vulkan.h>
---- a/src/grail_vulkan.c	2026-12-22 17:47:35.865238594 +0000
-+++ b/src/grail_vulkan.c	2026-12-23 17:44:41.577259383 +0000
+--- a/src/grail_vulkan.c
++++ b/src/grail_vulkan.c
 @@ -168,7 +168,7 @@
      int has_incremental_present;
  } gr_vk_dev;
@@ -208,7 +208,20 @@
  typedef struct gr_vk_buffer {
      gr_vk_dev *device;
      VkBuffer buffer;
-@@ -821,6 +840,12 @@
+@@ -648,8 +667,11 @@
+         gr_sampler_desc fixed;
+         VkSamplerReductionModeCreateInfo reduce;
+         gr_fixed_sampler(i, &fixed);
++        /* Metal has no min/max reduction. Keep the slot valid; only HZB builds sample it. */
++        if (!dev->filter_minmax && (fixed.reduction == GR_REDUCTION_MIN || fixed.reduction == GR_REDUCTION_MAX))
++            fixed.reduction = GR_REDUCTION_WEIGHTED;
+         if (!vk_sampler_info(dev, &fixed, &sampler_info, &reduce))
+-            return GR_ERROR_UNSUPPORTED; /* the MIN/MAX_REDUCE slots need samplerFilterMinmax */
++            return GR_ERROR_UNSUPPORTED;
+         if (dev->create_sampler(dev->device, &sampler_info, NULL, &dev->samplers[i]) != VK_SUCCESS)
+             return GR_ERROR_BACKEND;
+     }
+@@ -821,6 +843,12 @@
          } else if (desc->flags & GR_DEVICE_SURFACE_WAYLAND) {
              extensions[extension_count++] = "VK_KHR_surface";
              extensions[extension_count++] = "VK_KHR_wayland_surface";
@@ -221,7 +234,7 @@
          }
          if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
                                    extension_count, &dev->instance, &api) != GR_OK) {
-@@ -986,9 +1011,9 @@
+@@ -986,9 +1014,9 @@
      enable12.descriptorBindingPartiallyBound = VK_TRUE;
      enable12.descriptorBindingVariableDescriptorCount = VK_TRUE;
      enable12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -234,7 +247,7 @@
      enable12.bufferDeviceAddress = VK_TRUE;
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
-@@ -1029,7 +1054,8 @@
+@@ -1029,7 +1057,8 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
@@ -244,7 +257,7 @@
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -3188,7 +3214,8 @@
+@@ -3188,7 +3217,8 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -254,7 +267,7 @@
      info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
      info.preTransform = caps.currentTransform;
      {
-@@ -3345,27 +3372,24 @@
+@@ -3345,27 +3375,24 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -291,7 +304,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3402,52 @@
+@@ -3378,11 +3405,52 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  

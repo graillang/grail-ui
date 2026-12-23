@@ -665,6 +665,7 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
             free(w);
             return NULL;
         }
+        [win setReleasedWhenClosed:NO]; /* ARC owns it */
         [win setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
         [win setTitle:[NSString stringWithUTF8String:(title && title[0]) ? title : "Borg"]];
         [win setMinSize:NSMakeSize(min_width ? min_width : 480u, min_height ? min_height : 360u)];
