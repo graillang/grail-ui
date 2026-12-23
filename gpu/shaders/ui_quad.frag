@@ -128,8 +128,12 @@ void main() {
                     col_lin = srgb_to_lin(sb);
                 } else if (crest > 0.001) {
                     vec3 srgb_base = lin_to_srgb(pr.top_col.rgb);
-                    vec3 lifted = mix(srgb_base, vec3(1.0), crest * 0.65);
-                    col_lin = srgb_to_lin(lifted);
+                    vec3 sb_orange = vec3(1.0, 0.62, 0.24);
+                    vec3 sb_gold   = vec3(1.0, 0.82, 0.36);
+                    vec3 target = (crest <= 0.5)
+                        ? mix(srgb_base, sb_orange, crest * 1.45)
+                        : mix(sb_orange, sb_gold, (crest - 0.5) * 1.65);
+                    col_lin = srgb_to_lin(mix(srgb_base, target, smoothstep(0.0, 0.25, crest)));
                 }
             }
             vec3 rgb = (pc.encode_srgb != 0u) ? lin_to_srgb(col_lin) : col_lin;
@@ -337,6 +341,46 @@ void main() {
             o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a, a);
         } else {
             o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
+    if (kind == 8) {
+        // Minimal SF-Symbol / Lucide outline settings gear (8 smooth rounded teeth + hollow center ring)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float stroke = max(pr.params.z, 1.0) / sz;
+        vec2 p = (v_pos - center) / sz;
+        float r = length(p);
+        float ang = atan(p.y, p.x);
+        // 8-fold rotational symmetry (sector = pi/4, half-sector = pi/8)
+        float sector = 0.78539816;
+        float half_s = 0.39269908;
+        float a = mod(ang + half_s, sector) - half_s;
+        vec2 q = r * vec2(cos(a), abs(sin(a)));
+        // Base ring body + gently tapered rounded tooth, joined with smooth min
+        float d_body = r - 0.63;
+        vec2 tb = q - vec2(0.75, 0.0);
+        float tooth_w = mix(0.145, 0.095, clamp((q.x - 0.60) / 0.30, 0.0, 1.0));
+        vec2 td = abs(tb) - vec2(0.14, tooth_w);
+        float d_tooth = length(max(td, 0.0)) + min(max(td.x, td.y), 0.0) - 0.055;
+        float k_sm = 0.075;
+        float h_sm = max(k_sm - abs(d_body - d_tooth), 0.0) / k_sm;
+        float d_gear = min(d_body, d_tooth) - h_sm * h_sm * k_sm * 0.25;
+        // Crisp outline contour + center hub circle (completely transparent interior)
+        float d_outer = abs(d_gear) - stroke * 0.5;
+        float d_inner = abs(r - 0.29) - stroke * 0.5;
+        float d = min(d_outer, d_inner);
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
         }
         return;
     }
