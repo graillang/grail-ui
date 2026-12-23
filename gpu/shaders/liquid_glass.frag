@@ -140,28 +140,28 @@ void main() {
 
     // Convex edge: tilt angle rises smoothly from 0 on the plateau to ~70 deg at the silhouette
     float min_dim = min(g.rect.z, g.rect.w);
-    float bevel = min(max(g.optics.z, 1.0), min_dim * 0.42);
+    float bevel = min(max(g.optics.z, 1.0), min_dim * 0.46);
     float u = clamp(-d_px / bevel, 0.0, 1.0);
     float inv_u = 1.0 - u;
     float theta = 1.22 * inv_u * inv_u;
     vec3 N = vec3(n2d * sin(theta), cos(theta));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Rich curved-dome Snell refraction + convex magnification across the glass bevel:
-    // Smooth pow(inv_u, 1.35) profile spreads visible curvature cleanly across the full bevel
-    // without folding or collapsing into an 8x rim smear, while preserving the 3D lens edge shading.
+    // Unified single-ray Liquid Glass optical lensing (realistic thick curved bevel + convex magnification):
+    // 1) Strong inward curved-edge refraction bending background content around the rounded glass bevel
+    // 2) Subtle convex magnification across the glass body pulling rays gently toward the local center
     float ior = max(g.shadow.w, 1.0);
-    float theta_r = 1.18 * pow(inv_u, 1.35);
-    float depth = min(g.optics.w, bevel * 0.68);
-    vec2 refr_px = -n2d * depth * tan(theta_r - asin(sin(theta_r) / ior));
+    float ior_gain = clamp((ior - 1.0) / 0.48, 0.25, 1.6);
+    float edge_bend = pow(inv_u, 1.85);
+    vec2 refr_px = -n2d * (g.optics.w * 1.25 * ior_gain) * edge_bend;
     vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
     vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz;
-    vec2 mag_px = -local_rel * min(half_sz * 0.095, vec2(8.0)) * (0.35 + 0.65 * u);
+    vec2 mag_px = -local_rel * min(half_sz * 0.08, vec2(7.0)) * (0.35 + 0.65 * u);
     vec2 base_off = (refr_px + mag_px) / pc.viewport;
 
-    // Crisp optical crystal along the curved bevel lip transitioning into frosted glass inside
+    // Crisp optical crystal in the curved bevel lip, transitioning smoothly into frosted glass inside
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float eff_mip = mix(min(0.14, max_mip), max_mip * 0.82, smoothstep(0.14, 0.82, u));
+    float eff_mip = mix(min(0.05, max_mip), max_mip * 0.85, smoothstep(0.14, 0.84, u));
 
     // Edge-localized prismatic RGB chromatic dispersion along the same unified refracted ray
     float disp = g.look.x * inv_u * inv_u;
@@ -191,11 +191,18 @@ void main() {
     float bg_mx = max(bg_lin.r, max(bg_lin.g, bg_lin.b));
     float bg_mn = min(bg_lin.r, min(bg_lin.g, bg_lin.b));
     float bg_sat = (bg_mx - bg_mn) / max(bg_mx, 1e-4);
-    float luma_k = 3.0;
+    float luma_k = mix(1.35, 3.6, smoothstep(0.12, 0.78, u));
     vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(luma_k, 1.15, smoothstep(0.25, 0.60, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
-    vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
+    // Clearer optical crystal along the curved bevel lip when bright content/aurora refracts through,
+    // without letting dark empty backdrop regions carve a dark inner trough inside the edge.
+    float tint_luma = dot(g.tint.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float comp_luma = dot(bg_comp, vec3(0.2126, 0.7152, 0.0722));
+    float bright_bg = smoothstep(tint_luma * 0.85, tint_luma * 2.0 + 0.006, comp_luma);
+    float bevel_tint_mul = mix(1.0, 0.42, bright_bg);
+    float eff_tint_a = g.tint.a * mix(bevel_tint_mul, 1.0, smoothstep(0.08, 0.76, u));
+    vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
 
     // Light on a curved edge: brightness follows surface tilt over the whole bevel, peaks ~2px inside,
     // and returns to body brightness at the silhouette so there is no drawn outline.
@@ -223,7 +230,8 @@ void main() {
     vec3 final_srgb = lin_to_srgb(final_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
     final_srgb = clamp(final_srgb, vec3(0.0), vec3(1.0));
 
-    float glass_a = g.tint.a + bg_a * (1.0 - g.tint.a);
+    float is_opaque_win = smoothstep(0.97, 0.995, bg_a);
+    float glass_a = mix(clamp(bg_a + g.tint.a * 0.08, 0.78, 0.92), 1.0, is_opaque_win);
     vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
     o_color = mix(under_premul, glass_premul, cov);
 }
