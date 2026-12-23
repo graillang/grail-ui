@@ -408,6 +408,13 @@ static int init_common(gui_vk *r)
     return rebuild_targets(r, r->width, r->height);
 }
 
+static void report(void *user, int32_t severity, gr_str message)
+{
+    (void)user;
+    (void)severity;
+    fprintf(stderr, "borg-ui: %.*s\n", (int)message.len, message.data);
+}
+
 gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
                               uint32_t width, uint32_t height,
                               int transparent, int low_power,
@@ -434,6 +441,7 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     dd.flags = GR_DEVICE_SURFACE_WAYLAND | (low_power ? GR_DEVICE_LOW_POWER : 0u);
 #endif
     dd.app_name = s_str("borg-ui");
+    dd.log = report;
     if (pipeline_cache_path && pipeline_cache_path[0])
         dd.pipeline_cache_path = s_str(pipeline_cache_path);
     if (gr_device_create(&dd, &r->device) != GR_OK) {
@@ -460,6 +468,7 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     sd.present_mode = GR_PRESENT_FIFO;
     sd.name = s_str("ui_swapchain");
     if (gr_swapchain_create_native(r->device, &sd, &r->swapchain) != GR_OK) {
+        report(NULL, 0, s_str("could not create a swapchain for the window"));
         gr_device_destroy(r->device);
         free(r);
         return NULL;
@@ -471,6 +480,7 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     if (sc_h) r->height = sc_h;
 
     if (init_common(r) != 0) {
+        report(NULL, 0, s_str("could not create the renderer resources"));
         gui_vk_destroy(r);
         return NULL;
     }
