@@ -148,15 +148,15 @@ void main() {
 
         // Elliptical aurora tightly focused under composer dock; corners return cleanly to #120f10
         float dx = local.x - focus_x;
-        float h_focus = exp(-dx * dx * 11.5);
-        float h_env = h_focus * smoothstep(0.50, 0.20, abs(dx));
+        float h_focus = exp(-dx * dx * 1.6);
+        float h_env = h_focus * smoothstep(0.50, 0.30, abs(dx));
         vec3 col_lin = mix(pr.bot_col.rgb, pr.top_col.rgb, clamp(0.30 + 0.70 * h_focus, 0.0, 1.0));
 
         // Smooth exponential vertical rise respecting hfrac (no muddy wall-to-wall wash)
         float t = clamp(from_bottom / hfrac, 0.0, 1.0);
         float aurora = pow(1.0 - t, 3.0) * h_env * intensity * 0.130;
         float pool = exp(-from_bottom / max(hfrac * 0.36, 0.01)) * h_env * intensity * 0.100;
-        float core = exp(-((pr.rect.y + pr.rect.w) - v_pos.y) / 7.0) * pow(h_focus, 1.5) * smoothstep(0.50, 0.20, abs(dx)) * intensity * 0.62;
+        float core = exp(-((pr.rect.y + pr.rect.w) - v_pos.y) / 7.0) * pow(h_focus, 1.5) * smoothstep(0.50, 0.30, abs(dx)) * intensity * 0.62;
 
         vec3 lit_lin = col_lin * (aurora + pool) + (pr.top_col.rgb * 1.05 + vec3(0.030, 0.022, 0.016)) * core;
         // Premultiplied blend: additive light, except the hot core also covers the wallpaper so orange stays orange

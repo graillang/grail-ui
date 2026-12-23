@@ -29,28 +29,26 @@ $copy pub struct Material {
     pub blur_mix: f64 = 1.0,
     pub rim_strength: f64 = 0.64,
     pub shadow_px: f64 = 18.0,
-    pub shadow_alpha: f64 = 0.24,
-    pub squircle_n: f64 = 4.0,
-    pub alpha_bias: f64 = 0.0
+    pub shadow_alpha: f64 = 0.22,
+    pub squircle_n: f64 = 4.0
 }
 
-// Floating composer dock or bottom action bar — luminous frosted crystal
-// that refracts the ambient bottom mode-color glow through its curved bevels.
+// Floating composer dock or bottom action bar — curved optical glass lens
+// that gathers the ambient bottom mode-color glow into its rounded bevel.
 $no_alloc pub fn dock() -> Material {
     Material {
         tint_rgb: 0x201a20,
         tint_alpha: GLASS_DOCK_TINT,
         ior: 1.50,
-        bevel_px: 22.0,
-        refraction_px: 20.0,
-        dispersion: 0.16,
-        vibrancy: 1.32,
+        bevel_px: 18.0,
+        refraction_px: 7.0,
+        dispersion: 0.0,
+        vibrancy: 1.25,
         blur_mix: 1.0,
         rim_strength: GLASS_DOCK_RIM,
-        shadow_px: 18.0,
-        shadow_alpha: 0.24,
-        squircle_n: 4.0,
-        alpha_bias: 0.02
+        shadow_px: 20.0,
+        shadow_alpha: 0.22,
+        squircle_n: 4.0
     }
 }
 
@@ -59,17 +57,16 @@ $no_alloc pub fn sheet() -> Material {
     Material {
         tint_rgb: 0x272126,
         tint_alpha: GLASS_SHEET_TINT,
-        ior: 1.46,
-        bevel_px: 15.0,
-        refraction_px: 15.0,
-        dispersion: 0.12,
-        vibrancy: 1.28,
+        ior: 1.48,
+        bevel_px: 18.0,
+        refraction_px: 16.0,
+        dispersion: 0.0,
+        vibrancy: 1.20,
         blur_mix: 1.0,
         rim_strength: GLASS_SHEET_RIM,
-        shadow_px: 16.0,
-        shadow_alpha: 0.22,
-        squircle_n: 4.0,
-        alpha_bias: -0.06
+        shadow_px: 18.0,
+        shadow_alpha: 0.20,
+        squircle_n: 4.0
     }
 }
 
@@ -88,8 +85,7 @@ $no_alloc pub fn reduced_transparency(m: Material) -> Material {
         rim_strength: (m.rim_strength * 0.65).clamp(0.0, 1.0),
         shadow_px: m.shadow_px,
         shadow_alpha: m.shadow_alpha,
-        squircle_n: m.squircle_n,
-        alpha_bias: 0.0
+        squircle_n: m.squircle_n
     }
 }
 
@@ -115,9 +111,9 @@ $no_alloc pub fn mode_colors(mode: Mode) -> ModeColors {
     match mode {
         .Ready => ModeColors { primary: 0xc8ccd6, secondary: 0x6f7c92, height_frac: 0.0, intensity: 0.0 },
         .Listening => ModeColors { primary: 0xe5384f, secondary: 0x9e1f3b, height_frac: 0.15, intensity: 0.90 },
-        .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.16, intensity: 0.88 },
-        .Tool => ModeColors { primary: 0x38bdf8, secondary: 0x2563eb, height_frac: 0.15, intensity: 0.86 },
-        .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.14, intensity: 0.84 },
+        .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.18, intensity: 0.42 },
+        .Tool => ModeColors { primary: 0x38bdf8, secondary: 0x2563eb, height_frac: 0.18, intensity: 0.42 },
+        .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.18, intensity: 0.42 },
         .Approval => ModeColors { primary: 0xffb830, secondary: 0xe36d17, height_frac: 0.16, intensity: 0.96 },
         .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.15, intensity: 0.90 }
     }

@@ -111,11 +111,9 @@ void main() {
     // Directional downward drop shadow (never smudges soot around the top/side rims)
     float sh_r = max(g.shadow.x, 4.0);
     float sh_dir = mix(0.18, 1.0, smoothstep(-0.55, 0.45, n2d.y));
-    float d_sh_ao = eval_sdf_raw(g, v_pos - vec2(0.0, 3.0)) / max(glen_unit, 0.74);
     float d_sh_el = eval_sdf_raw(g, v_pos - vec2(0.0, sh_r * 0.34)) / max(glen_unit, 0.74);
-    float sh_ao = exp(-max(d_sh_ao, 0.0) * max(d_sh_ao, 0.0) / 12.0) * g.shadow.y * 0.62 * sh_dir;
-    float sh_el = exp(-max(d_sh_el, 0.0) * max(d_sh_el, 0.0) / (sh_r * sh_r * 0.52)) * g.shadow.y * 0.52 * sh_dir;
-    float sh_a = clamp(sh_ao + sh_el, 0.0, 0.60);
+    float sh_el = exp(-max(d_sh_el, 0.0) * max(d_sh_el, 0.0) / (sh_r * sh_r * 0.80)) * g.shadow.y * 0.40 * sh_dir;
+    float sh_a = clamp(sh_el, 0.0, 0.60);
 
     vec2 uv0 = v_pos / pc.viewport;
     vec4 s0_raw = texture(sampler2D(g_textures[nonuniformEXT(pc.scene_tex)], g_samplers[2]), clamp(uv0, 0.001, 0.999));
@@ -140,34 +138,26 @@ void main() {
         return;
     }
 
-    // Curved glass bevel width (clamped to half the short axis so capsules bend smoothly without folding)
+    // Convex edge: tilt angle rises smoothly from 0 on the plateau to ~70 deg at the silhouette
     float min_dim = min(g.rect.z, g.rect.w);
-    float bevel = min(max(g.optics.z, 1.0), min_dim * 0.46);
-    float u = clamp(-d_px / bevel, 0.0, 1.0); // 0 at outer rim, 1 in flat interior
+    float bevel = min(max(g.optics.z, 1.0), min_dim * 0.42);
+    float u = clamp(-d_px / bevel, 0.0, 1.0);
     float inv_u = 1.0 - u;
-
-    // Continuous convex squircle dome normal (steep optical bend along the curved bevel, flat plateau inside)
-    float dome_slope = pow(inv_u, 1.65);
-    vec3 N = normalize(vec3(n2d * dome_slope * 1.45, sqrt(max(0.12, 1.0 - min(0.88, dome_slope * dome_slope * 0.92)))));
+    float theta = 1.22 * inv_u * inv_u;
+    vec3 N = vec3(n2d * sin(theta), cos(theta));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Unified single-ray non-folding Liquid Glass optical lensing:
-    // Clamping max_bend <= 0.44 * bevel guarantees dy_sample/dy >= 0.12 > 0 everywhere,
-    // so text smoothly curves and stretches along the rounded edge without ever folding/inverting!
+    // Snell: a ray through a convex edge bends inward. The 0.27 cap keeps peak stretch under 3x (0.44 gave 8x).
     float ior = max(g.shadow.w, 1.0);
-    float ior_gain = clamp((ior - 1.0) / 0.48, 0.25, 1.4);
-    float max_bend = min(g.optics.w * ior_gain, bevel * 0.44);
-    float edge_bend = inv_u * inv_u;
-    vec2 refr_px = -n2d * max_bend * edge_bend;
-
+    float depth = min(g.optics.w, bevel * 0.27);
+    vec2 refr_px = -n2d * depth * tan(theta - asin(sin(theta) / ior));
     vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
-    vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz; // -1..+1
-    vec2 mag_px = -local_rel * min(half_sz * 0.065, vec2(5.5)) * (0.35 + 0.65 * u);
+    vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz;
+    vec2 mag_px = -local_rel * min(half_sz * 0.05, vec2(4.0)) * u;
     vec2 base_off = (refr_px + mag_px) / pc.viewport;
 
-    // Continuous single-ray clarity: clean optical bevel smoothly transitioning into frosted interior.
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float eff_mip = mix(0.24, max_mip * 0.88, smoothstep(0.10, 0.84, u));
+    float eff_mip = mix(min(0.45, max_mip), max_mip * 0.88, smoothstep(0.0, 0.85, u));
 
     // Edge-localized prismatic RGB chromatic dispersion along the same unified refracted ray
     float disp = g.look.x * inv_u * inv_u;
@@ -197,73 +187,39 @@ void main() {
     float bg_mx = max(bg_lin.r, max(bg_lin.g, bg_lin.b));
     float bg_mn = min(bg_lin.r, min(bg_lin.g, bg_lin.b));
     float bg_sat = (bg_mx - bg_mn) / max(bg_mx, 1e-4);
-    float luma_k = mix(1.5, 4.0, smoothstep(0.12, 0.78, u));
+    float luma_k = 3.0;
     vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(luma_k, 1.15, smoothstep(0.25, 0.60, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
-    // Clearer optical crystal along the curved bevel lip when bright content/aurora refracts through,
-    // without letting dark backdrop regions carve a dark inner trough inside the rim.
-    float tint_luma = dot(g.tint.rgb, vec3(0.2126, 0.7152, 0.0722));
-    float comp_luma = dot(bg_comp, vec3(0.2126, 0.7152, 0.0722));
-    float bright_bg = smoothstep(tint_luma * 0.90, tint_luma * 2.2 + 0.008, comp_luma);
-    float bevel_tint_mul = mix(1.0, 0.72, bright_bg);
-    float eff_tint_a = g.tint.a * mix(bevel_tint_mul, 1.0, smoothstep(0.06, 0.72, u));
-    vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
+    vec3 body_lin = mix(bg_comp, g.tint.rgb, g.tint.a);
 
-    // Clean razor-thin 1px specular rim + tight delicate lip glint (no chalky inner white fog!)
-    float rim_band   = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
-    float bevel_glow = exp(min(d_px, 0.0) * 0.88) * 0.026;
+    // Light on a curved edge: brightness follows surface tilt over the whole bevel, peaks ~2px inside,
+    // and returns to body brightness at the silhouette so there is no drawn outline.
+    vec2 key2 = normalize(vec2(-0.55, -0.80));
+    float face = dot(n2d, key2);
+    float q = clamp((1.0 - N.z) / 0.656, 0.0, 1.0);
+    float tilt = 0.47 * pow(q, 2.6) + 0.18 * pow(q, 1.1);
+    float inside = smoothstep(-0.6, 1.6, -d_px);
+    float lobes = 0.24 + 0.8 * pow(max(face, 0.0), 2.0) + 0.5 * pow(max(-face, 0.0), 2.0);
+    float glint = pow(max(dot(N, normalize(vec3(key2 * 0.80, 0.60))), 0.0), 26.0) * pow(max(face, 0.0), 6.0) * 1.2;
 
-    vec2 L1 = normalize(vec2(-0.62, -0.78));
-    vec2 L2 = normalize(vec2( 0.58,  0.81));
-    float lobe_tl = pow(max(dot(n2d, L1), 0.0), 4.8);
-    float lobe_br = pow(max(dot(n2d, L2), 0.0), 5.2) * 0.52;
-    float lobe_tr = pow(max(dot(n2d, normalize(vec2( 0.65, -0.76))), 0.0), 6.0) * 0.22;
-    float lobe_bl = pow(max(dot(n2d, normalize(vec2(-0.65,  0.76))), 0.0), 6.0) * 0.16;
-
-    // Cursor-tracked specular sweep along rim
     float spec_cursor = 0.0;
     if (g.light.z > 0.01) {
-        vec2 lp = (g.light.xy - v_pos) / max(min(g.rect.z, g.rect.w) * 1.4, 110.0);
-        float dist_fall = exp(-dot(lp, lp) * 1.1);
-        vec3 L_cur = normalize(vec3(g.light.xy - v_pos, 110.0));
-        vec3 H_cur = normalize(L_cur + V);
-        spec_cursor = (0.25 + 0.75 * pow(max(dot(N, H_cur), 0.0), 18.0)) * dist_fall * g.light.z;
+        vec2 lp = (g.light.xy - v_pos) / max(min_dim * 1.4, 110.0);
+        vec3 H_cur = normalize(normalize(vec3(g.light.xy - v_pos, 110.0)) + V);
+        spec_cursor = pow(max(dot(N, H_cur), 0.0), 18.0) * exp(-dot(lp, lp) * 1.1) * g.light.z * (1.0 - u);
     }
 
-    float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.025 + 0.975 * pow(1.0 - ndotv, 4.5);
-
-    // One light: a broad wrap that fades along the long edge, plus a tight glint where the rim faces it
-    float a1 = max(dot(n2d, L1), 0.0);
-    float a2 = max(dot(n2d, L2), 0.0);
-    float tx = clamp((v_pos.x - g.rect.x) / g.rect.z, 0.0, 1.0);
-    float top_run = mix(1.0, 0.30, smoothstep(0.02, 0.70, tx));
-    float bot_run = mix(0.30, 1.0, smoothstep(0.30, 0.98, tx));
-    float rim_profile = 0.058
-        + pow(a1, 2.4) * 0.24 * top_run + smoothstep(0.86, 0.99, a1) * 0.34
-        + pow(a2, 2.8) * 0.20 * bot_run + smoothstep(0.86, 0.99, a2) * 0.22
-        + 0.22 * spec_cursor;
-
-    // Neutral rim that takes on the hue of coloured light just outside the glass (aurora -> bottom lip)
-    vec3 probe = unpremul_lin(sample_mip_rgba(uv0 + n2d * 14.0 / pc.viewport, 1.5));
-    float env_l = max(dot(probe, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-    float env_k = clamp(14.0 * (env_l - 0.012), 0.0, 0.85);
-    vec3 rim_col = mix(vec3(0.93, 0.89, 0.87), min(probe / env_l, vec3(3.6)) * 0.55, env_k);
-    rim_profile *= 1.0 + 4.0 * env_k * env_l;
-    vec3 caustic = rim_col * (
-        rim_band * rim_profile +
-        bevel_glow * (0.28 + 0.72 * (lobe_tl + lobe_br + lobe_tr * 0.5 + lobe_bl * 0.4) + 0.35 * spec_cursor) +
-        fresnel * (0.008 + 0.028 * (lobe_tl + lobe_br + lobe_tr * 0.4) + 0.04 * spec_cursor)
-    ) * g.look.w;
+    // Coloured light just outside the glass (the mode glow) is gathered into the same bevel
+    vec3 env = unpremul_lin(sample_mip_rgba(uv0 + n2d * bevel * 0.9 / pc.viewport, 1.5));
+    vec3 caustic = (vec3(0.92, 0.89, 0.87) * (tilt * lobes + glint + 0.35 * spec_cursor) * g.look.w * 0.075
+                    + env * pow(q, 1.1) * 0.42) * inside;
 
     vec3 final_lin = body_lin + caustic;
     vec3 final_srgb = lin_to_srgb(final_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
     final_srgb = clamp(final_srgb, vec3(0.0), vec3(1.0));
 
-    // Per-material translucency bias (header -0.06 lifts cleanly off canvas; dock +0.02 stays grounded)
-    float is_opaque_win = smoothstep(0.96, 0.995, bg_a);
-    float glass_a = mix(clamp(bg_a + g.shadow.z, 0.72, 0.93), 1.0, is_opaque_win);
+    float glass_a = g.tint.a + bg_a * (1.0 - g.tint.a);
     vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
     o_color = mix(under_premul, glass_premul, cov);
 }

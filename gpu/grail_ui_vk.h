@@ -124,7 +124,6 @@ typedef struct gui_vk_glass_desc {
     float rim_strength;
     float shadow_px;
     float shadow_alpha;
-    float alpha_bias;
     float light_x, light_y, light_strength;
 } gui_vk_glass_desc;
 
