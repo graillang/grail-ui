@@ -147,17 +147,21 @@ void main() {
     vec3 N = vec3(n2d * sin(theta), cos(theta));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Snell: a ray through a convex edge bends inward. The 0.27 cap keeps peak stretch under 3x (0.44 gave 8x).
+    // Rich curved-dome Snell refraction + convex magnification across the glass bevel:
+    // Smooth pow(inv_u, 1.35) profile spreads visible curvature cleanly across the full bevel
+    // without folding or collapsing into an 8x rim smear, while preserving the 3D lens edge shading.
     float ior = max(g.shadow.w, 1.0);
-    float depth = min(g.optics.w, bevel * 0.27);
-    vec2 refr_px = -n2d * depth * tan(theta - asin(sin(theta) / ior));
+    float theta_r = 1.18 * pow(inv_u, 1.35);
+    float depth = min(g.optics.w, bevel * 0.68);
+    vec2 refr_px = -n2d * depth * tan(theta_r - asin(sin(theta_r) / ior));
     vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
     vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz;
-    vec2 mag_px = -local_rel * min(half_sz * 0.05, vec2(4.0)) * u;
+    vec2 mag_px = -local_rel * min(half_sz * 0.095, vec2(8.0)) * (0.35 + 0.65 * u);
     vec2 base_off = (refr_px + mag_px) / pc.viewport;
 
+    // Crisp optical crystal along the curved bevel lip transitioning into frosted glass inside
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
-    float eff_mip = mix(min(0.45, max_mip), max_mip * 0.88, smoothstep(0.0, 0.85, u));
+    float eff_mip = mix(min(0.14, max_mip), max_mip * 0.82, smoothstep(0.14, 0.82, u));
 
     // Edge-localized prismatic RGB chromatic dispersion along the same unified refracted ray
     float disp = g.look.x * inv_u * inv_u;
