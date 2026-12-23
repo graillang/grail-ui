@@ -125,6 +125,50 @@ void main() {
         return;
     }
 
+    if (kind == 3) {
+        // Native anti-aliased sweeping comet-ring spinner (Apple Liquid Glass style)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        vec2 p = v_pos - center;
+        float r = max(pr.params.x, 2.0);
+        float half_w = max(pr.params.z * 0.5, 0.55);
+        float phase = pr.extra.x;
+        float aa = 0.72;
+
+        float dist = length(p);
+        float d_ring = abs(dist - r) - half_w;
+        float ring_cov = 1.0 - smoothstep(-aa, aa, d_ring);
+
+        // Angle clockwise in screen coords (y down): 0 at top (-y), increasing clockwise
+        float ang = atan(p.x, -p.y);
+        float rel = mod(phase - ang, 6.28318530718); // 0 at leading tip, increases backward along tail
+        float arc_len = 4.35; // ~250 deg graceful comet tail
+        float in_arc = 1.0 - smoothstep(arc_len - 0.12, arc_len, rel);
+        float tail = pow(clamp(1.0 - rel / arc_len, 0.0, 1.0), 1.55) * in_arc;
+
+        // Crisp rounded circular endcap at the leading tip of the comet
+        vec2 head_dir = vec2(sin(phase), -cos(phase));
+        float d_cap = length(p - head_dir * r) - half_w;
+        float cap_cov = 1.0 - smoothstep(-aa, aa, d_cap);
+
+        // Subtle frosted circular glass track + luminous tapered comet arc
+        float track_a = ring_cov * 0.15;
+        float comet_a = max(ring_cov * tail, cap_cov);
+        float a = clamp(max(track_a, comet_a), 0.0, 1.0) * pr.top_col.a;
+        if (a <= 0.001) discard;
+
+        // Gentle specular lift at the leading tip so it catches light like Liquid Glass
+        float head_lift = clamp(cap_cov * 0.55 + pow(clamp(1.0 - rel / 1.1, 0.0, 1.0), 2.5) * 0.35, 0.0, 1.0);
+        vec3 col_lin = pr.top_col.rgb * (1.0 + 0.24 * head_lift) + vec3(0.055) * head_lift;
+
+        if (pc.encode_srgb != 0u) {
+            vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
+        } else {
+            o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
     // kind == 0: Euclidean-normalized G2 squircle / rounded rect
     vec2 half_sz = pr.rect.zw * 0.5;
     vec2 center = pr.rect.xy + half_sz;

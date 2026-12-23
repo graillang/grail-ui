@@ -783,6 +783,35 @@ void gui_vk_push_glow(gui_vk *r,
     p->extra[3] = intensity;
 }
 
+void gui_vk_push_spinner(gui_vk *r, int layer,
+                         float cx, float cy, float radius, float stroke_px,
+                         float clip_x, float clip_y, float clip_w, float clip_h,
+                         uint32_t rgb, float alpha, float phase_rad)
+{
+    gpu_prim *p;
+    float pad, half;
+    if (!r || radius <= 0.5f || alpha <= 0.002f) return;
+    p = alloc_prim(r, layer);
+    if (!p) return;
+    pad = stroke_px + 2.0f;
+    half = radius + pad;
+    p->rect[0] = cx - half; p->rect[1] = cy - half;
+    p->rect[2] = half * 2.0f; p->rect[3] = half * 2.0f;
+    p->clip[0] = clip_x; p->clip[1] = clip_y; p->clip[2] = clip_w; p->clip[3] = clip_h;
+    p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
+    rgb_to_f(rgb, p->top_col); p->top_col[3] = alpha;
+    p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
+    p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
+    p->params[0] = radius;
+    p->params[1] = 2.0f;
+    p->params[2] = stroke_px;
+    p->params[3] = 3.0f; /* anti-aliased radial comet-ring spinner */
+    p->extra[0] = phase_rad;
+    p->extra[1] = 0.0f;
+    p->extra[2] = 0.0f;
+    p->extra[3] = 0.0f;
+}
+
 void gui_vk_push_glyph(gui_vk *r, int layer,
                        float x, float y, float w, float h,
                        float cx, float cy, float cw, float ch,

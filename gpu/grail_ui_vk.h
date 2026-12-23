@@ -79,6 +79,12 @@ void gui_vk_push_glow(gui_vk *r,
 
 /* Push a textured glyph (is_color=0) or RGBA image/emoji (is_color=1).
  * layer: 0 = base scene (behind glass), 1 = overlay (above glass). */
+/* Push a smooth anti-aliased radial comet-ring spinner into the given layer. */
+void gui_vk_push_spinner(gui_vk *r, int layer,
+                         float cx, float cy, float radius, float stroke_px,
+                         float clip_x, float clip_y, float clip_w, float clip_h,
+                         uint32_t rgb, float alpha, float phase_rad);
+
 void gui_vk_push_glyph(gui_vk *r, int layer,
                        float x, float y, float w, float h,
                        float cx, float cy, float cw, float ch,
