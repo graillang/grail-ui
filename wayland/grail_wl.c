@@ -482,6 +482,7 @@ static uint32_t keysym_to_hid(xkb_keysym_t sym)
         case XKB_KEY_BackSpace: return 42u;
         case XKB_KEY_Tab: case XKB_KEY_ISO_Left_Tab: return 43u;
         case XKB_KEY_space: return 44u;
+        case XKB_KEY_comma: return 54u;
         case XKB_KEY_period: return 55u;
         case XKB_KEY_slash: return 56u;
         case XKB_KEY_Home: return 74u;
