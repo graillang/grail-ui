@@ -148,13 +148,17 @@ void main() {
 
     float s = lens_shift(d, rl, amp, eta);
     float squeeze = max(s - lens_shift(d + 1.0, rl, amp, eta), 0.0);  // source px per screen px, minus 1
-    vec2 src = v_pos + n2d * s;
+    vec2 half_sz = max(g.rect.zw * 0.5, vec2(1.0));
+    vec2 local_rel = (v_pos - (g.rect.xy + half_sz)) / half_sz;
+    float r2 = clamp(dot(local_rel, local_rel), 0.0, 1.0);
+    vec2 radial = -local_rel * min(half_sz * 0.075, vec2(7.5)) * (0.45 + 0.55 * r2) * clamp(amp, 0.0, 1.5);
+    vec2 src = v_pos + n2d * s + radial;
 
     // Lip: five taps act as minification filter and prism at once (red bends least)
     const vec3 PRISM[5] = vec3[](vec3(0.50, 0.05, 0.0), vec3(0.35, 0.25, 0.05), vec3(0.15, 0.40, 0.15),
                                  vec3(0.0, 0.25, 0.35), vec3(0.0, 0.05, 0.45));
     float inner = smoothstep(0.18 * rl, 0.50 * rl, d);  // 0 in the lip, 1 behind foreground text
-    float frost = inner * clamp(g.look.z, 0.0, 1.0);
+    float frost = mix(0.42, 0.88, smoothstep(0.0, 0.65 * rl, d)) * clamp(g.look.z, 0.0, 1.0);
     vec4 soft = tex_at(pc.blur_tex, src);
     vec3 body = unpremul_lin(soft);
     vec3 col = body;
@@ -178,8 +182,9 @@ void main() {
     vec3 trans = pow(mix(vec3(1.0), hue, 0.25) * exp(-0.36 * g.tint.a), vec3(path));
     float glow = mix(dot(body, LUMA), min(body.r, min(body.g, body.b)), 0.5);  // neutral light is absorbed hardest
     col *= trans * pow(1.0 + max(glow - 0.005, 0.0) / 0.0055, -0.78 * path);
-    col = max(mix(vec3(dot(col, LUMA)), col, mix(1.0, g.look.y, frost)), vec3(0.0));
-    float cap = mix(1.0, 0.023, frost);
+    float body_k = inner * clamp(g.look.z, 0.0, 1.0);
+    col = max(mix(vec3(dot(col, LUMA)), col, mix(1.0, g.look.y, body_k)), vec3(0.0));
+    float cap = mix(1.0, 0.023, body_k);
     col *= cap / max(cap, dot(col, LUMA));
 
     // Near-opaque tints (reduced transparency) are paint, not glass

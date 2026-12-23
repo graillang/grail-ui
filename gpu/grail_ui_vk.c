@@ -1034,14 +1034,14 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     gr_cmd_end_render(r->cmd);
     barrier_tex(r->cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 
-    /* Pass 2: glass frost. Two downs and one up measure as a ~6.5 px sigma blur, which stays inside a header-sized pill. */
+    /* Pass 2: glass frost. Two downs and one up with tighter offsets (~4.0 px sigma) for cleaner, uniform frost. */
     if (r->glass_count > 0) {
         run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->scene_slot, r->width, r->height, 1.25f, blur_old);
+                        r->scene_slot, r->width, r->height, 0.90f, blur_old);
         run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.55f, blur_old);
+                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.05f, blur_old);
         run_kawase_pass(r, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.25f, GR_STATE_SHADER_READ);
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 0.85f, GR_STATE_SHADER_READ);
         r->targets_initialized = 1;
     } else if (!r->targets_initialized) {
         /* Transition scene_tex only; blur stays UNDEFINED until first glass frame. */

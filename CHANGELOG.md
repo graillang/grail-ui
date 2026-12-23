@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Added gentle radial pillow-lens refraction across the Liquid Glass body and unified whole-panel lighter frost (~4.0 px sigma across rim and body, replacing the sharp-lip vs 6.5 px center-only blur seam) in `liquid_glass.frag` and `grail_ui_vk.c`.
 - Redesigned Liquid Glass optics (`liquid_glass.frag`, `liquid_glass.vert`, `grail_ui_vk.c`, `ui_glass.grl`): replaced paint-over tint and 44 px 7-pass frost with a multiplicative Beer-Lambert dark filter and 3-pass ~6.5 px blur (eliminating milky center haze), switched edge refraction to a non-folding upright meniscus + shallow dome with 5-tap combined anti-aliasing and spectral RGB dispersion, added rim-only studio key/caustic lighting with saturation-gated mode-glow gathering, and prevented floating popover shadows from cutting into neighboring glass panels.
 
 - Refined Liquid Glass optics for translucent windows: lifted `sheet`/`dock` tints (`0x1d181c`/`0x181418`), fixed glass alpha inversion (`bg_a + 0.02`), added TR/BL secondary corner Fresnel catchlights, suppressed translucent aurora shadow soot, re-tuned `Approval` aurora to luminous honey-amber (`0xffb830` / `0xe36d17`), and deleted unused `adapt_tint`, `card`/`pill`/`overlay` presets, `sheen_alpha`, and metaball `partner`/`morph_k` plumbing.
