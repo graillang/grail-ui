@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+
+- Redesigned the `ui_quad.frag` vector Settings cog (`kind == 8`) as a crisp 6-tooth Lucide/macOS-style outline gear and refined the minimal outline microphone (`kind == 5`) with a clearer capsule-to-cradle air gap and delicate base foot.
 - Added gentle radial pillow-lens refraction across the Liquid Glass body and unified whole-panel lighter frost (~4.0 px sigma across rim and body, replacing the sharp-lip vs 6.5 px center-only blur seam) in `liquid_glass.frag` and `grail_ui_vk.c`.
 - Redesigned Liquid Glass optics (`liquid_glass.frag`, `liquid_glass.vert`, `grail_ui_vk.c`, `ui_glass.grl`): replaced paint-over tint and 44 px 7-pass frost with a multiplicative Beer-Lambert dark filter and 3-pass ~6.5 px blur (eliminating milky center haze), switched edge refraction to a non-folding upright meniscus + shallow dome with 5-tap combined anti-aliasing and spectral RGB dispersion, added rim-only studio key/caustic lighting with saturation-gated mode-glow gathering, and prevented floating popover shadows from cutting into neighboring glass panels.
 

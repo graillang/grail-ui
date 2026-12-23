@@ -245,24 +245,25 @@ void main() {
     }
 
     if (kind == 5) {
-        // Minimal SF-Symbol-style outline microphone icon (slender capsule + smooth U-arc + whisper stem)
+        // Crisp minimal outline microphone icon (slender capsule + open U-cradle with clear air gap + stem & whisper foot)
         vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
         float sz = max(pr.params.x, 4.0);
         float stroke = max(pr.params.z, 1.0) / sz;
         vec2 p = (v_pos - center) / sz;
-        // 1. Slender vertical capsule at top-center: y in [-0.60, 0.04], radius 0.24
-        float d_cap_fill = sd_seg(p, vec2(0.0, -0.58), vec2(0.0, 0.04)) - 0.24;
+        // 1. Slender balanced capsule: top at -0.78, bottom at +0.10, width 0.40
+        float d_cap_fill = sd_seg(p, vec2(0.0, -0.58), vec2(0.0, -0.10)) - 0.20;
         float filled = pr.extra.x; // >0.5 fills capsule (recording state)
         float d_cap = (filled > 0.5) ? d_cap_fill : (abs(d_cap_fill) - stroke * 0.5);
-        // 2. Clean U-shaped lower cradle arc (y >= -0.02, radius 0.48 around (0, -0.02))
-        vec2 q = vec2(abs(p.x), p.y + 0.02);
+        // 2. Open U-shaped cradle with short vertical side arms (y in [-0.14, -0.06]) curving into r=0.49 arc (bottom at +0.43)
+        vec2 q = vec2(abs(p.x), p.y + 0.06);
         float d_arc = (q.y >= 0.0)
-            ? (abs(length(q) - 0.48) - stroke * 0.5)
-            : (length(q - vec2(0.48, 0.0)) - stroke * 0.5);
-        // 3. Delicate short stem from bottom of arc (0, 0.46) to (0, 0.78) — minimal, no chunky foot bar!
-        float d_stem = sd_seg(p, vec2(0.0, 0.46), vec2(0.0, 0.78)) - stroke * 0.5;
-        float d = min(d_cap, min(d_arc, d_stem));
-        float aa = 0.72 / sz;
+            ? (abs(length(q) - 0.49) - stroke * 0.5)
+            : (sd_seg(q, vec2(0.49, 0.0), vec2(0.49, -0.08)) - stroke * 0.5);
+        // 3. Clean vertical stem (0.43 -> 0.76) + delicate minimal base foot (-0.23 -> +0.23)
+        float d_stem = sd_seg(p, vec2(0.0, 0.43), vec2(0.0, 0.76)) - stroke * 0.5;
+        float d_foot = sd_seg(p, vec2(-0.23, 0.76), vec2(0.23, 0.76)) - stroke * 0.5;
+        float d = min(min(d_cap, d_arc), min(d_stem, d_foot));
+        float aa = 0.62 / sz;
         float cov = 1.0 - smoothstep(-aa, aa, d);
         float a = cov * pr.top_col.a;
         if (a <= 0.001) discard;
@@ -346,32 +347,33 @@ void main() {
     }
 
     if (kind == 8) {
-        // Minimal SF-Symbol / Lucide outline settings gear (8 smooth rounded teeth + hollow center ring)
+        // Minimal Lucide / macOS 6-tooth outline settings gear (wide clean rounded teeth + open hub ring)
         vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
         float sz = max(pr.params.x, 4.0);
         float stroke = max(pr.params.z, 1.0) / sz;
         vec2 p = (v_pos - center) / sz;
         float r = length(p);
-        float ang = atan(p.y, p.x);
-        // 8-fold rotational symmetry (sector = pi/4, half-sector = pi/8)
-        float sector = 0.78539816;
-        float half_s = 0.39269908;
+        // Rotate by pi/2 so teeth sit symmetrically at 12, 2, 4, 6, 8, 10 o'clock
+        float ang = atan(p.y, p.x) + 1.57079633;
+        float sector = 1.04719755; // pi / 3 (6-fold symmetry)
+        float half_s = 0.52359878; // pi / 6
         float a = mod(ang + half_s, sector) - half_s;
         vec2 q = r * vec2(cos(a), abs(sin(a)));
-        // Base ring body + gently tapered rounded tooth, joined with smooth min
-        float d_body = r - 0.63;
+        // Smooth circular core (r = 0.62) + wide gently-tapered rounded tooth (tip at 0.91)
+        float d_body = r - 0.62;
         vec2 tb = q - vec2(0.75, 0.0);
-        float tooth_w = mix(0.145, 0.095, clamp((q.x - 0.60) / 0.30, 0.0, 1.0));
-        vec2 td = abs(tb) - vec2(0.14, tooth_w);
+        float tooth_w = mix(0.165, 0.115, clamp((q.x - 0.58) / 0.33, 0.0, 1.0));
+        vec2 td = abs(tb) - vec2(0.105, tooth_w);
         float d_tooth = length(max(td, 0.0)) + min(max(td.x, td.y), 0.0) - 0.055;
-        float k_sm = 0.075;
+        // Soft fillet where each tooth meets the circular valley
+        float k_sm = 0.095;
         float h_sm = max(k_sm - abs(d_body - d_tooth), 0.0) / k_sm;
         float d_gear = min(d_body, d_tooth) - h_sm * h_sm * k_sm * 0.25;
-        // Crisp outline contour + center hub circle (completely transparent interior)
+        // Crisp single-line outline perimeter + clear center hub ring
         float d_outer = abs(d_gear) - stroke * 0.5;
-        float d_inner = abs(r - 0.29) - stroke * 0.5;
+        float d_inner = abs(r - 0.27) - stroke * 0.5;
         float d = min(d_outer, d_inner);
-        float aa = 0.72 / sz;
+        float aa = 0.62 / sz;
         float cov = 1.0 - smoothstep(-aa, aa, d);
         float a_out = cov * pr.top_col.a;
         if (a_out <= 0.001) discard;
