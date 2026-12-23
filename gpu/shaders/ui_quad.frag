@@ -108,11 +108,31 @@ void main() {
             float a = tex.a * pr.top_col.a;
             o_color = vec4(rgb * a, a);
         } else {
-            // Monochrome glyph coverage: blend in sRGB when encoding directly to swapchain
-            // (preserving crisp glyph weight on dark ink), or linear into scene_tex.
+            // Monochrome glyph coverage with optional TUI-style smooth cosine sweep:
+            // pr.params.z = sweep_mode (0=none, 1=tool lift toward white, 2=status sunburst)
+            // pr.params.x = sweep_center_x (physical px), pr.params.y = sweep_half_px (physical px)
+            // pr.bot_col.rgb = sunburst mid color (linear), pr.brd_col.rgb = sunburst peak color (linear)
             float cov = tex.a;
             float a = cov * pr.top_col.a;
-            vec3 rgb = (pc.encode_srgb != 0u) ? lin_to_srgb(pr.top_col.rgb) : pr.top_col.rgb;
+            vec3 col_lin = pr.top_col.rgb;
+            if (pr.params.z > 0.5 && pr.params.y > 0.5) {
+                float d = abs(v_pos.x - pr.params.x) / pr.params.y;
+                float crest = (d < 1.0) ? (0.5 + 0.5 * cos(3.14159265 * d)) : 0.0;
+                if (pr.params.z > 1.5) {
+                    vec3 sb_base = lin_to_srgb(pr.top_col.rgb);
+                    vec3 sb_mid  = lin_to_srgb(pr.bot_col.rgb);
+                    vec3 sb_peak = lin_to_srgb(pr.brd_col.rgb);
+                    vec3 sb = (crest <= 0.5)
+                        ? mix(sb_base, sb_mid, crest * 2.0)
+                        : mix(sb_mid, sb_peak, (crest - 0.5) * 2.0);
+                    col_lin = srgb_to_lin(sb);
+                } else if (crest > 0.001) {
+                    vec3 srgb_base = lin_to_srgb(pr.top_col.rgb);
+                    vec3 lifted = mix(srgb_base, vec3(1.0), crest * 0.65);
+                    col_lin = srgb_to_lin(lifted);
+                }
+            }
+            vec3 rgb = (pc.encode_srgb != 0u) ? lin_to_srgb(col_lin) : col_lin;
             o_color = vec4(rgb * a, a);
         }
         return;
@@ -288,6 +308,33 @@ void main() {
         if (pc.encode_srgb != 0u) {
             vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
             o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
+        } else {
+            o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
+    if (kind == 7) {
+        // Minimal anti-aliased SDF disclosure chevron (0 rad = down v, +pi/2 rad = CCW 90 deg right >)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 3.0);
+        float stroke = max(pr.params.z, 1.0) / sz;
+        vec2 p = (v_pos - center) / sz;
+        float ang = pr.extra.x;
+        float c = cos(ang);
+        float s = sin(ang);
+        vec2 q = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+        float d1 = sd_seg(q, vec2(-0.62, -0.28), vec2(0.0, 0.34));
+        float d2 = sd_seg(q, vec2(0.0, 0.34), vec2(0.62, -0.28));
+        float d = min(d1, d2) - stroke * 0.5;
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a = cov * pr.top_col.a;
+        if (a <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a, a);
         } else {
             o_color = vec4(col_lin * a, a);
         }

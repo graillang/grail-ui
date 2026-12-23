@@ -865,6 +865,35 @@ void gui_vk_push_glyph(gui_vk *r, int layer,
     p->extra[3] = 0.0f;
 }
 
+void gui_vk_push_glyph_sweep(gui_vk *r, int layer,
+                             float x, float y, float w, float h,
+                             float cx, float cy, float cw, float ch,
+                             float u0, float v0, float u1, float v1,
+                             uint32_t tex_id, uint32_t tint_rgb, float tint_a,
+                             int nearest, int sweep_mode,
+                             float sweep_center_x, float sweep_half_px,
+                             uint32_t mid_rgb, uint32_t peak_rgb)
+{
+    gpu_prim *p;
+    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live) return;
+    p = alloc_prim(r, layer);
+    if (!p || w <= 0.0f || h <= 0.0f) return;
+    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
+    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
+    p->uv[0] = u0; p->uv[1] = v0; p->uv[2] = u1; p->uv[3] = v1;
+    rgb_to_f(tint_rgb, p->top_col); p->top_col[3] = tint_a;
+    rgb_to_f(mid_rgb, p->bot_col);  p->bot_col[3] = 1.0f;
+    rgb_to_f(peak_rgb, p->brd_col); p->brd_col[3] = 1.0f;
+    p->params[0] = sweep_center_x;
+    p->params[1] = sweep_half_px;
+    p->params[2] = (float)sweep_mode;
+    p->params[3] = 1.0f; /* glyph */
+    p->extra[0] = (float)r->textures[tex_id].bindless;
+    p->extra[1] = 0.0f;
+    p->extra[2] = nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
+    p->extra[3] = 0.0f;
+}
+
 void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
 {
     gpu_glass *dst;

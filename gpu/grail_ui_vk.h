@@ -98,6 +98,15 @@ void gui_vk_push_glyph(gui_vk *r, int layer,
                        uint32_t tex_id, uint32_t tint_rgb, float tint_a,
                        int is_color, int nearest);
 
+void gui_vk_push_glyph_sweep(gui_vk *r, int layer,
+                             float x, float y, float w, float h,
+                             float cx, float cy, float cw, float ch,
+                             float u0, float v0, float u1, float v1,
+                             uint32_t tex_id, uint32_t tint_rgb, float tint_a,
+                             int nearest, int sweep_mode,
+                             float sweep_center_x, float sweep_half_px,
+                             uint32_t mid_rgb, uint32_t peak_rgb);
+
 /* Push a Liquid Glass panel (evaluated over the Dual-Kawase blurred + sharp base scene). */
 typedef struct gui_vk_glass_desc {
     float x, y, w, h;

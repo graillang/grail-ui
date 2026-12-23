@@ -201,13 +201,19 @@ void main() {
     vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(luma_k, 1.15, smoothstep(0.25, 0.60, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
-    // Clearer optical crystal along the curved bevel lip, full smoked body tint inside for legible labels
-    float eff_tint_a = g.tint.a * mix(0.56, 1.0, smoothstep(0.06, 0.72, u));
+    // Clearer optical crystal along the curved bevel lip when bright content/aurora refracts through,
+    // without letting dark backdrop regions carve a dark inner trough inside the rim.
+    float tint_luma = dot(g.tint.rgb, vec3(0.2126, 0.7152, 0.0722));
+    float comp_luma = dot(bg_comp, vec3(0.2126, 0.7152, 0.0722));
+    float bright_bg = smoothstep(tint_luma * 0.90, tint_luma * 2.2 + 0.008, comp_luma);
+    float bevel_tint_mul = mix(1.0, 0.56, bright_bg);
+    float eff_tint_a = g.tint.a * mix(bevel_tint_mul, 1.0, smoothstep(0.06, 0.72, u));
     vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
 
-    // Monotonic Fresnel bevel + razor-thin 1px outer catchlight (zero double-rim, zero dark trough)
-    float rim_band   = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
-    float bevel_glow = exp(min(d_px, 0.0) * 0.42) * 0.09;
+    // Monotonic Fresnel bevel + razor-thin 1px outer catchlight + subtle curved-bevel light guide
+    float rim_band    = smoothstep(-0.7, 0.7, -d_px) - smoothstep(-0.7, 0.7, -(d_px + 1.0));
+    float bevel_glow  = exp(min(d_px, 0.0) * 0.34) * 0.088;
+    float inner_sheen = pow(inv_u, 2.0) * 0.014;
 
     vec2 L1 = normalize(vec2(-0.62, -0.78));
     vec2 L2 = normalize(vec2( 0.58,  0.81));
@@ -248,8 +254,9 @@ void main() {
     rim_profile *= 1.0 + 5.0 * env_k * env_l;
     vec3 caustic = rim_col * (
         rim_band * rim_profile +
-        bevel_glow * (0.28 + 0.72 * (lobe_tl + lobe_br + lobe_tr * 0.6 + lobe_bl * 0.5) + 0.45 * spec_cursor) +
-        fresnel * (0.04 + 0.14 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
+        bevel_glow * (0.34 + 0.66 * (lobe_tl + lobe_br + lobe_tr * 0.6 + lobe_bl * 0.5) + 0.45 * spec_cursor) +
+        inner_sheen * (0.70 + 0.30 * (lobe_tl + lobe_br)) +
+        fresnel * (0.05 + 0.14 * (lobe_tl + lobe_br + lobe_tr * 0.5) + 0.12 * spec_cursor)
     ) * g.look.w;
 
     vec3 final_lin = body_lin + caustic;
