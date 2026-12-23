@@ -202,7 +202,7 @@ void main() {
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
     // Clearer optical crystal along the curved bevel lip, full smoked body tint inside for legible labels
-    float eff_tint_a = g.tint.a * mix(0.46, 1.0, smoothstep(0.06, 0.74, u));
+    float eff_tint_a = g.tint.a * mix(0.56, 1.0, smoothstep(0.06, 0.72, u));
     vec3 body_lin = mix(bg_comp, g.tint.rgb, eff_tint_a);
 
     // Monotonic Fresnel bevel + razor-thin 1px outer catchlight (zero double-rim, zero dark trough)
@@ -258,7 +258,7 @@ void main() {
 
     // Per-material translucency bias (header -0.06 lifts cleanly off canvas; dock +0.02 stays grounded)
     float is_opaque_win = smoothstep(0.96, 0.995, bg_a);
-    float glass_a = mix(clamp(bg_a + g.shadow.z, 0.60, 0.86), 1.0, is_opaque_win);
+    float glass_a = mix(clamp(bg_a + g.shadow.z, 0.72, 0.93), 1.0, is_opaque_win);
     vec4 glass_premul = vec4(final_srgb * glass_a, glass_a);
     o_color = mix(under_premul, glass_premul, cov);
 }

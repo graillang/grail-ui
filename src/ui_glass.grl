@@ -3,6 +3,15 @@ use math;
 use ui_motion;
 use ui_paint;
 
+// Centralized surface opacity / translucency tokens — edit here to tune the whole app at once.
+pub const WINDOW_ALPHA: f64 = 0.945;     // Translucent window backdrop canvas (1.0 = opaque)
+pub const GLASS_DOCK_TINT: f64 = 0.54;   // Floating composer dock smoked-glass fill
+pub const GLASS_SHEET_TINT: f64 = 0.70;  // Floating header & popover smoked-glass fill
+pub const POPOVER_FILL_TOP: f64 = 0.80;  // Floating popover card top fill (Team / Picker)
+pub const POPOVER_FILL_BOT: f64 = 0.86;  // Floating popover card bottom fill
+pub const MODAL_FILL_TOP: f64 = 0.96;    // Modal surface top fill (Settings)
+pub const MODAL_FILL_BOT: f64 = 0.97;    // Modal surface bottom fill
+
 // Liquid Glass optical material parameters (renderer-agnostic, $no_alloc).
 // Designed for continuous-curvature G2 squircle SDF shaders with fragment
 // Dual-Kawase blur, Snell edge refraction, subtle RGB dispersion, vibrancy,
@@ -28,7 +37,7 @@ $copy pub struct Material {
 $no_alloc pub fn dock() -> Material {
     Material {
         tint_rgb: 0x201a20,
-        tint_alpha: 0.44,
+        tint_alpha: GLASS_DOCK_TINT,
         ior: 1.50,
         bevel_px: 22.0,
         refraction_px: 20.0,
@@ -47,7 +56,7 @@ $no_alloc pub fn dock() -> Material {
 $no_alloc pub fn sheet() -> Material {
     Material {
         tint_rgb: 0x272126,
-        tint_alpha: 0.60,
+        tint_alpha: GLASS_SHEET_TINT,
         ior: 1.46,
         bevel_px: 15.0,
         refraction_px: 15.0,
