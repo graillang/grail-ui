@@ -7,6 +7,8 @@ use ui_paint;
 pub const WINDOW_ALPHA: f64 = 0.945;     // Translucent window backdrop canvas (1.0 = opaque)
 pub const GLASS_DOCK_TINT: f64 = 0.54;   // Floating composer dock smoked-glass fill
 pub const GLASS_SHEET_TINT: f64 = 0.70;  // Floating header & popover smoked-glass fill
+pub const GLASS_DOCK_RIM: f64 = 0.48;    // Floating composer dock outer specular rim opacity
+pub const GLASS_SHEET_RIM: f64 = 0.44;   // Floating header & popover outer specular rim opacity
 pub const POPOVER_FILL_TOP: f64 = 0.80;  // Floating popover card top fill (Team / Picker)
 pub const POPOVER_FILL_BOT: f64 = 0.86;  // Floating popover card bottom fill
 pub const MODAL_FILL_TOP: f64 = 0.96;    // Modal surface top fill (Settings)
@@ -44,7 +46,7 @@ $no_alloc pub fn dock() -> Material {
         dispersion: 0.16,
         vibrancy: 1.32,
         blur_mix: 1.0,
-        rim_strength: 0.66,
+        rim_strength: GLASS_DOCK_RIM,
         shadow_px: 18.0,
         shadow_alpha: 0.24,
         squircle_n: 4.0,
@@ -63,7 +65,7 @@ $no_alloc pub fn sheet() -> Material {
         dispersion: 0.12,
         vibrancy: 1.28,
         blur_mix: 1.0,
-        rim_strength: 0.62,
+        rim_strength: GLASS_SHEET_RIM,
         shadow_px: 16.0,
         shadow_alpha: 0.22,
         squircle_n: 4.0,
