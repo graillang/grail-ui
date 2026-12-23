@@ -85,6 +85,12 @@ void gui_vk_push_spinner(gui_vk *r, int layer,
                          float clip_x, float clip_y, float clip_w, float clip_h,
                          uint32_t rgb, float alpha, float phase_rad);
 
+/* Push a native GPU SDF icon (kind 4 = paper airplane, kind 5 = minimal mic). */
+void gui_vk_push_icon(gui_vk *r, int layer, int icon_kind,
+                      float cx, float cy, float radius, float stroke_px,
+                      float clip_x, float clip_y, float clip_w, float clip_h,
+                      uint32_t rgb, float alpha, float extra0);
+
 void gui_vk_push_glyph(gui_vk *r, int layer,
                        float x, float y, float w, float h,
                        float cx, float cy, float cw, float ch,

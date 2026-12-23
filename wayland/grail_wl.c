@@ -16,6 +16,7 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -1488,4 +1489,47 @@ void gui_access_set_bounds(void *fn, uint64_t node, const gui_access_bounds *b) 
 void gui_access_set_text_selection(void *fn, uint64_t node, const gui_access_selection *s) {
     if (!fn || !s) return;
     ((void (*)(uint64_t, gui_access_selection))fn)(node, *s);
+}
+
+static int resolve_self_exe(char *buf, size_t cap)
+{
+    ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+    if (n <= 0 || (size_t)n >= cap) return 0;
+    buf[n] = '\0';
+    /* Strip Linux " (deleted)" suffix when the binary was atomically replaced via rename(). */
+    const char *del = " (deleted)";
+    size_t dlen = strlen(del);
+    if ((size_t)n > dlen && strcmp(buf + n - dlen, del) == 0) {
+        buf[n - dlen] = '\0';
+    }
+    return 1;
+}
+
+uint64_t gui_wl_exe_stamp(void)
+{
+    char path[4096];
+    struct stat st;
+    uint64_t h;
+    if (!resolve_self_exe(path, sizeof(path))) return 0;
+    if (stat(path, &st) != 0) return 0;
+    if (!S_ISREG(st.st_mode) || st.st_size < 65536) return 0;
+    h = 14695981039346656037ULL;
+    h = (h ^ (uint64_t)st.st_ino) * 1099511628211ULL;
+    h = (h ^ (uint64_t)st.st_size) * 1099511628211ULL;
+    h = (h ^ (uint64_t)st.st_mtim.tv_sec) * 1099511628211ULL;
+    h = (h ^ (uint64_t)st.st_mtim.tv_nsec) * 1099511628211ULL;
+    return h ? h : 1;
+}
+
+void gui_wl_reexec(const char *restore_path)
+{
+    char path[4096];
+    char *argv[2];
+    if (!resolve_self_exe(path, sizeof(path))) return;
+    if (restore_path && restore_path[0]) {
+        setenv("BORG_UI_RESTORE", restore_path, 1);
+    }
+    argv[0] = path;
+    argv[1] = NULL;
+    execv(path, argv);
 }

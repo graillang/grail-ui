@@ -145,65 +145,53 @@ void main() {
     float u = clamp(-d_px / bevel, 0.0, 1.0); // 0 at outer rim, 1 in flat interior
     float inv_u = 1.0 - u;
 
-    // Convex optical lens normal: steep curl in outer bevel, smooth flat plateau inside
-    float dome_slope = pow(inv_u, 1.6) * smoothstep(1.0, 0.05, u);
-    vec3 N = normalize(vec3(n2d * dome_slope * 1.4, sqrt(max(0.08, 1.0 - min(0.92, dome_slope * dome_slope * 1.2)))));
+    // Smooth continuous convex-lens normal (C2 ramp across curved bevel, flat interior plateau)
+    float dome_slope = pow(inv_u, 1.35) * smoothstep(1.0, 0.0, u);
+    vec3 N = normalize(vec3(n2d * dome_slope * 1.15, sqrt(max(0.18, 1.0 - min(0.82, dome_slope * dome_slope * 0.85)))));
     vec3 V = vec3(0.0, 0.0, 1.0);
 
-    // Snell's law perimeter lensing (strong & visible in curved bevel, 0 in center)
+    // Single unified physical Snell refraction ray (bounded to ~8-11px at rim, zero double-vision ghosting!)
     float ior = max(g.shadow.w, 1.0);
     vec3 refr = refract(-V, N, 1.0 / ior);
-    vec2 refr_px = refr.xy * g.optics.w * (1.0 - u * u);
+    float refr_amp = min(g.optics.w * 0.62, bevel * 0.65);
+    vec2 refr_px = refr.xy * refr_amp * smoothstep(1.0, 0.0, u);
     vec2 base_off = refr_px / pc.viewport;
 
-    // Consistent frosted body mip across the entire slab (never dips to dark empty
-    // scene_tex inside the bevel!). Bright highlights at the outer lip still lens
-    // crisply via positive-only caustic pickup so edges never carve a dark inner moat.
+    // Continuous single-ray mip transition: subtly clearer optical lensing in the curved bevel,
+    // transitioning smoothly into frosted crystal across the flat interior (same ray, zero ghosting).
     float max_mip = mix(0.0, 2.0, clamp(g.look.z, 0.0, 1.0));
+    float bevel_clear = smoothstep(0.65, 0.0, u);
+    float eff_mip = mix(max_mip, max(max_mip * 0.45, 0.60), bevel_clear * 0.72);
 
-    // Edge-localized subtle prismatic RGB chromatic dispersion
+    // Subtle edge-localized prismatic RGB chromatic dispersion along the same refracted ray
     float disp = g.look.x * inv_u * inv_u;
     vec3 bg_lin;
     float bg_a;
     if (g.optics.w > 0.05 && disp > 0.002) {
-        vec2 off_r = base_off * (1.0 + disp * 0.55);
+        vec2 off_r = base_off * (1.0 + disp * 0.28);
         vec2 off_g = base_off;
-        vec2 off_b = base_off * (1.0 - disp * 0.55);
-        vec4 rg = sample_mip_rgba(uv0 + off_g, max_mip);
+        vec2 off_b = base_off * (1.0 - disp * 0.28);
+        vec4 rg = sample_mip_rgba(uv0 + off_g, eff_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
-        bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, max_mip)).r;
+        bg_lin.r = unpremul_lin(sample_mip_rgba(uv0 + off_r, eff_mip)).r;
         bg_lin.g = unpremul_lin(rg).g;
-        bg_lin.b = unpremul_lin(sample_mip_rgba(uv0 + off_b, max_mip)).b;
+        bg_lin.b = unpremul_lin(sample_mip_rgba(uv0 + off_b, eff_mip)).b;
     } else if (g.optics.w > 0.05) {
-        vec4 rg = sample_mip_rgba(uv0 + base_off, max_mip);
+        vec4 rg = sample_mip_rgba(uv0 + base_off, eff_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
         bg_lin = unpremul_lin(rg);
     } else {
-        vec4 rg = sample_mip_rgba(uv0, max_mip);
+        vec4 rg = sample_mip_rgba(uv0, eff_mip);
         bg_a = clamp(rg.a, 0.0, 1.0);
         bg_lin = unpremul_lin(rg);
     }
 
-    // visible lensing: tight mip, displaced, only in the outer half of the bevel
-    float lens_z = smoothstep(0.70, 0.0, u);
-    vec2 off_l = -n2d * inv_u * inv_u * g.optics.w * 1.50 / pc.viewport;
-    vec3 tight = unpremul_lin(sample_mip_rgba(uv0 + off_l, 0.55));
-    bg_lin = mix(bg_lin, max(bg_lin * 0.85, tight), lens_z * 0.95);
-
-    // Positive-only optical lensing highlight pickup right inside the curved rim
-    vec3 lens_lin = bg_lin;
-    if (g.optics.w > 0.05 && max_mip > 0.75 && d_px > -6.0) {
-        lens_lin = unpremul_lin(sample_mip_rgba(uv0 + base_off, 0.75));
-        float lens_w = exp(min(d_px, 0.0) * 0.45) * 0.35;
-        bg_lin += max(lens_lin - bg_lin, vec3(0.0)) * lens_w;
-    }
-
-    // Compress neutral backdrop (blurred text) hard; let saturated light (aurora) through
+    // Gentle luminance compression keeps overlay text crisp while letting curved-bevel refraction stay luminous
     float bg_luma = dot(bg_lin, vec3(0.2126, 0.7152, 0.0722));
     float bg_mx = max(bg_lin.r, max(bg_lin.g, bg_lin.b));
     float bg_mn = min(bg_lin.r, min(bg_lin.g, bg_lin.b));
     float bg_sat = (bg_mx - bg_mn) / max(bg_mx, 1e-4);
-    vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(14.0, 1.5, smoothstep(0.30, 0.65, bg_sat)));
+    vec3 bg_comp = bg_lin / (1.0 + bg_luma * mix(5.0, 1.25, smoothstep(0.25, 0.60, bg_sat)));
     bg_comp = apply_vibrancy_lin(bg_comp, g.look.y);
 
     // Linear smoked-glass body tint (luminous frosted crystal, no flat top sheen)

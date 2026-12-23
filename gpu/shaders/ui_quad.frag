@@ -71,6 +71,25 @@ float sd_squircle_px(vec2 p, vec2 half_sz, float r, float n) {
     return d / max(length(g), 0.72);
 }
 
+float sd_seg(vec2 p, vec2 a, vec2 b) {
+    vec2 pa = p - a, ba = b - a;
+    float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+    return length(pa - ba * h);
+}
+
+float sd_tri(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
+    vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
+    vec2 v0 = p - p0, v1 = p - p1, v2 = p - p2;
+    vec2 pq0 = v0 - e0 * clamp(dot(v0, e0) / dot(e0, e0), 0.0, 1.0);
+    vec2 pq1 = v1 - e1 * clamp(dot(v1, e1) / dot(e1, e1), 0.0, 1.0);
+    vec2 pq2 = v2 - e2 * clamp(dot(v2, e2) / dot(e2, e2), 0.0, 1.0);
+    float s = sign(e0.x * e2.y - e0.y * e2.x);
+    vec2 d = min(min(vec2(dot(pq0, pq0), s * (v0.x * e0.y - v0.y * e0.x)),
+                     vec2(dot(pq1, pq1), s * (v1.x * e1.y - v1.y * e1.x))),
+                     vec2(dot(pq2, pq2), s * (v2.x * e2.y - v2.y * e2.x)));
+    return -sqrt(d.x) * sign(d.y);
+}
+
 void main() {
     UiPrim pr = g_bufs[nonuniformEXT(pc.buf_idx)].prims[v_idx];
     if (v_pos.x < pr.clip.x || v_pos.y < pr.clip.y ||
@@ -160,6 +179,112 @@ void main() {
         float head_lift = clamp(cap_cov * 0.55 + pow(clamp(1.0 - rel / 1.1, 0.0, 1.0), 2.5) * 0.35, 0.0, 1.0);
         vec3 col_lin = pr.top_col.rgb * (1.0 + 0.24 * head_lift) + vec3(0.055) * head_lift;
 
+        if (pc.encode_srgb != 0u) {
+            vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
+        } else {
+            o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
+    if (kind == 4) {
+        // Crisp anti-aliased SDF paper airplane icon (SF Symbols paperplane.fill aesthetic)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        // Normalized coords in [-1, 1] (y down)
+        vec2 p = (v_pos - center) / sz;
+        // Sleek upward-right dart: nose (0.86, -0.78), left wing (-0.86, -0.10), notch (-0.06, 0.14), bottom wing (0.14, 0.88)
+        vec2 nose = vec2(0.84, -0.78);
+        vec2 lwing = vec2(-0.86, -0.10);
+        vec2 rwing = vec2(0.14, 0.86);
+        vec2 notch = vec2(-0.08, 0.12);
+        // Two smooth triangles forming the notched paper-airplane silhouette
+        float d1 = sd_tri(p, nose, lwing, notch);
+        float d2 = sd_tri(p, nose, notch, rwing);
+        float d_body = min(d1, d2) - 0.035; // gentle corner rounding
+        // Subtle interior crease cut from notch toward nose
+        float d_crease = sd_seg(p, notch, mix(notch, nose, 0.62)) - 0.055;
+        float d = max(d_body, -d_crease);
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a = cov * pr.top_col.a;
+        if (a <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
+        } else {
+            o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
+    if (kind == 5) {
+        // Minimal SF-Symbol-style outline microphone icon (slender capsule + smooth U-arc + whisper stem)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float stroke = max(pr.params.z, 1.0) / sz;
+        vec2 p = (v_pos - center) / sz;
+        // 1. Slender vertical capsule at top-center: y in [-0.60, 0.04], radius 0.24
+        float d_cap_fill = sd_seg(p, vec2(0.0, -0.58), vec2(0.0, 0.04)) - 0.24;
+        float filled = pr.extra.x; // >0.5 fills capsule (recording state)
+        float d_cap = (filled > 0.5) ? d_cap_fill : (abs(d_cap_fill) - stroke * 0.5);
+        // 2. Clean U-shaped lower cradle arc (y >= -0.02, radius 0.48 around (0, -0.02))
+        vec2 q = vec2(abs(p.x), p.y + 0.02);
+        float d_arc = (q.y >= 0.0)
+            ? (abs(length(q) - 0.48) - stroke * 0.5)
+            : (length(q - vec2(0.48, 0.0)) - stroke * 0.5);
+        // 3. Delicate short stem from bottom of arc (0, 0.46) to (0, 0.78) — minimal, no chunky foot bar!
+        float d_stem = sd_seg(p, vec2(0.0, 0.46), vec2(0.0, 0.78)) - stroke * 0.5;
+        float d = min(d_cap, min(d_arc, d_stem));
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a = cov * pr.top_col.a;
+        if (a <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
+        } else {
+            o_color = vec4(col_lin * a, a);
+        }
+        return;
+    }
+
+    if (kind == 6) {
+        // Minimal SF-Symbol-style tilted paperclip outline icon
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float stroke = max(pr.params.z, 1.0) / sz;
+        // Rotate 45 deg clockwise into local paperclip frame (vertical tall loop)
+        vec2 raw = (v_pos - center) / sz;
+        float c45 = 0.70710678;
+        vec2 p = vec2(raw.x * c45 + raw.y * c45, -raw.x * c45 + raw.y * c45);
+        // Classic nested paperclip: outer U-loop + inner U-loop + top curve
+        // Right outer leg: x = +0.34, y in [-0.52, +0.46]
+        float d1 = sd_seg(p, vec2(0.34, -0.52), vec2(0.34, 0.44));
+        // Bottom big semicircle centered at (0.0, 0.44), r = 0.34 (y >= 0.44)
+        vec2 pb = p - vec2(0.0, 0.44);
+        float d2 = (pb.y >= 0.0) ? abs(length(pb) - 0.34) : min(length(pb - vec2(0.34, 0.0)), length(pb - vec2(-0.34, 0.0)));
+        // Left outer leg: x = -0.34, y in [-0.56, +0.44]
+        float d3 = sd_seg(p, vec2(-0.34, -0.54), vec2(-0.34, 0.44));
+        // Top semicircle centered at (-0.11, -0.54), r = 0.23 (y <= -0.54)
+        vec2 pt = p - vec2(-0.11, -0.54);
+        float d4 = (pt.y <= 0.0) ? abs(length(pt) - 0.23) : min(length(pt - vec2(-0.23, 0.0)), length(pt - vec2(0.23, 0.0)));
+        // Inner right leg: x = +0.12, y in [-0.54, +0.34]
+        float d5 = sd_seg(p, vec2(0.12, -0.54), vec2(0.12, 0.34));
+        // Inner bottom tight semicircle centered at (0.0, 0.34), r = 0.12 (y >= 0.34)
+        vec2 pi = p - vec2(0.0, 0.34);
+        float d6 = (pi.y >= 0.0) ? abs(length(pi) - 0.12) : min(length(pi - vec2(0.12, 0.0)), length(pi - vec2(-0.12, 0.0)));
+        // Inner left short leg: x = -0.12, y in [-0.30, +0.34]
+        float d7 = sd_seg(p, vec2(-0.12, -0.30), vec2(-0.12, 0.34));
+        float d = min(min(min(d1, d2), min(d3, d4)), min(min(d5, d6), d7)) - stroke * 0.5;
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d);
+        float a = cov * pr.top_col.a;
+        if (a <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
         if (pc.encode_srgb != 0u) {
             vec3 s = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
             o_color = vec4(clamp(s, vec3(0.0), vec3(1.0)) * a, a);
