@@ -223,6 +223,138 @@ impl Editor {
         }
         self.replace("", fixed, head);
     }
+
+    pub fn select_word(&mut self, line: &ui_type::Line, x: f64) {
+        if self.preview.len() > 0 || x != x || !valid(self.text(), line) {
+            return;
+        }
+        self.click(line, x, false);
+        (lo, hi) := word_span(self.text(), self.head);
+        self.fixed = lo;
+        self.head = hi;
+    }
+
+    pub fn select_line(&mut self, line: &ui_type::Line) {
+        if self.preview.len() > 0 || !valid(self.text(), line) {
+            return;
+        }
+        self.fixed = line.start;
+        self.head = line.end;
+    }
+
+    pub fn step_word(&mut self, forward: bool, extend: bool) {
+        if self.preview.len() > 0 { return; }
+        at := if !extend && self.head != self.fixed {
+            if forward { self.head.max(self.fixed) } else { self.head.min(self.fixed) }
+        } else { self.head };
+        next := if forward { word_right(self.text(), at) } else { word_left(self.text(), at) };
+        self.place(next, extend);
+    }
+
+    pub fn delete_word(&mut self, forward: bool) {
+        if self.preview.len() > 0 { return; }
+        fixed := self.fixed;
+        head := self.head;
+        if self.head == self.fixed {
+            target := if forward { word_right(self.text(), self.head) } else { word_left(self.text(), self.head) };
+            if target == self.head { return; }
+            self.fixed = self.head.min(target);
+            self.head = self.head.max(target);
+        }
+        self.replace("", fixed, head);
+    }
+
+    pub fn delete_to_line_edge(&mut self, forward: bool) {
+        if self.preview.len() > 0 { return; }
+        fixed := self.fixed;
+        head := self.head;
+        if self.head == self.fixed {
+            text := self.text();
+            mut target := self.head;
+            if forward {
+                while target < text.len() && text[target] != 10 { target += 1; }
+            } else {
+                while target > 0 && text[target - 1] != 10 { target -= 1; }
+            }
+            if target == self.head { return; }
+            self.fixed = self.head.min(target);
+            self.head = self.head.max(target);
+        }
+        self.replace("", fixed, head);
+    }
+
+    pub fn line_edge(&mut self, lines: &[ui_type::Line], end: bool, extend: bool) {
+        if self.preview.len() > 0 || lines.len() == 0 { return; }
+        mut i: u64 = 0;
+        while i + 1 < lines.len() && lines[i + 1].start <= self.head {
+            i += 1;
+        }
+        target := if end { lines[i].end } else { lines[i].start };
+        self.place(target, extend);
+    }
+
+    pub fn move_edge(&mut self, end: bool, extend: bool) {
+        if self.preview.len() > 0 { return; }
+        target := if end { self.bytes.len() } else { 0 };
+        self.place(target, extend);
+    }
+}
+
+fn byte_word_class(b: u8) -> u8 {
+    if b == 32 || b == 9 || b == 10 || b == 13 { return 0; }
+    if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128 { return 1; }
+    2
+}
+
+fn word_left(text: &[u8], at: u64) -> u64 {
+    mut p := at.min(text.len());
+    if p == 0 { return 0; }
+    if text[p - 1] == 10 {
+        p -= 1;
+        if p > 0 && text[p - 1] == 13 { p -= 1; }
+        return p;
+    }
+    while p > 0 && (text[p - 1] == 32 || text[p - 1] == 9) { p -= 1; }
+    if p == 0 || text[p - 1] == 10 { return p; }
+    cls := byte_word_class(text[p - 1]);
+    while p > 0 && text[p - 1] != 10 && byte_word_class(text[p - 1]) == cls { p -= 1; }
+    while p > 0 && !boundary(text, p) { p -= 1; }
+    p
+}
+
+fn word_right(text: &[u8], at: u64) -> u64 {
+    n := text.len();
+    mut p := at.min(n);
+    if p >= n { return n; }
+    if text[p] == 10 { return p + 1; }
+    while p < n && (text[p] == 32 || text[p] == 9) { p += 1; }
+    if p >= n || text[p] == 10 { return p; }
+    cls := byte_word_class(text[p]);
+    while p < n && text[p] != 10 && byte_word_class(text[p]) == cls { p += 1; }
+    while p < n && !boundary(text, p) { p += 1; }
+    p
+}
+
+pub fn word_span(text: &[u8], at: u64) -> (u64, u64) {
+    n := text.len();
+    if n == 0 { return (0, 0); }
+    mut idx := at.min(n);
+    if idx == n || text[idx] == 10 || text[idx] == 13 {
+        if idx > 0 { idx -= 1; }
+    }
+    if text[idx] == 10 || text[idx] == 13 { return (at.min(n), at.min(n)); }
+    cls := byte_word_class(text[idx]);
+    mut lo := idx;
+    while lo > 0 && text[lo - 1] != 10 && text[lo - 1] != 13 && byte_word_class(text[lo - 1]) == cls {
+        lo -= 1;
+    }
+    while lo > 0 && !boundary(text, lo) { lo -= 1; }
+    mut hi := idx + 1;
+    while hi < n && text[hi] != 10 && text[hi] != 13 && byte_word_class(text[hi]) == cls {
+        hi += 1;
+    }
+    while hi < n && !boundary(text, hi) { hi += 1; }
+    (lo, hi)
 }
 
 // At a split caret prefer the leading edge of the next logical cluster.

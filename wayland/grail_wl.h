@@ -46,7 +46,7 @@ typedef enum gui_wl_cursor {
 
 typedef struct gui_wl_event {
     uint32_t kind;
-    uint32_t code;          /* USB HID scancode (KEY) or button 1/2/3 (BUTTON) or buttons mask (MOVE) */
+    uint32_t code;          /* USB HID scancode (KEY), button|(clicks<<16) (BUTTON), or buttons mask (MOVE) */
     uint32_t mods;          /* SDL-compatible mod bitmask (Shift=0x3, Ctrl=0xc0, Alt=0x300, Super=0xc00) */
     uint32_t flags;         /* down (bit 0), repeat (bit 1), is_finger (bit 2), is_stop (bit 3) */
     float x, y;             /* logical coords or scroll dx, dy */

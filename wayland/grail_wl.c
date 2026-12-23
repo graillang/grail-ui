@@ -79,6 +79,10 @@ struct gui_wl {
     /* Pointer state */
     float ptr_x, ptr_y;
     uint32_t ptr_buttons;
+    uint64_t last_click_ns;
+    uint32_t last_click_btn;
+    uint32_t click_count;
+    float last_click_x, last_click_y;
     uint32_t ptr_enter_serial;
     uint32_t last_serial;
     int scroll_source;       /* 0=wheel, 1=finger */
@@ -635,18 +639,34 @@ static void ptr_button(void *data, struct wl_pointer *p, uint32_t serial, uint32
     (void)p; (void)time_ms;
     w->last_serial = serial;
     if (b == 0) return;
-    if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+    uint64_t now_ns = gui_wl_ticks_ns();
+    uint32_t clicks = 0u;
+    if (state == WL_POINTER_BUTTON_STATE_PRESSED) {
         w->ptr_buttons |= (1u << (b - 1u));
-    else
+        float dx = w->ptr_x - w->last_click_x;
+        float dy = w->ptr_y - w->last_click_y;
+        if (b == w->last_click_btn && (now_ns - w->last_click_ns) <= 400000000ull &&
+            dx >= -6.0f && dx <= 6.0f && dy >= -6.0f && dy <= 6.0f) {
+            w->click_count = (w->click_count < 3u) ? (w->click_count + 1u) : 1u;
+        } else {
+            w->click_count = 1u;
+        }
+        w->last_click_ns = now_ns;
+        w->last_click_btn = b;
+        w->last_click_x = w->ptr_x;
+        w->last_click_y = w->ptr_y;
+        clicks = w->click_count;
+    } else {
         w->ptr_buttons &= ~(1u << (b - 1u));
+    }
     memset(&ev, 0, sizeof(ev));
     ev.kind = GUI_WL_POINTER_BUTTON;
-    ev.code = b;
+    ev.code = b | (clicks << 16);
     ev.mods = current_mods(w);
     ev.flags = (state == WL_POINTER_BUTTON_STATE_PRESSED) ? 1u : 0u;
     ev.x = w->ptr_x;
     ev.y = w->ptr_y;
-    ev.timestamp_ns = gui_wl_ticks_ns();
+    ev.timestamp_ns = now_ns;
     push_ev(w, &ev);
 }
 
