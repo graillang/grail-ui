@@ -104,9 +104,14 @@ struct gui_wl {
     char ime_commit[512];
     int ime_has_commit;
 
+    /* Separate v120 accumulator so ptr_axis + ptr_axis_v120 never double-count */
+    float scroll_v120_dx, scroll_v120_dy;
+
     /* Clipboard + DnD */
+    struct wl_data_offer *pending_offer;
+    int pending_has_utf8, pending_has_png, pending_has_jpeg;
     struct wl_data_offer *sel_offer;
-    int sel_has_utf8;
+    int sel_has_utf8, sel_has_png, sel_has_jpeg;
     struct wl_data_offer *dnd_offer;
     int dnd_has_uri;
     struct wl_data_source *clip_source;
@@ -138,12 +143,21 @@ static void push_ev(gui_wl *w, const gui_wl_event *ev)
 {
     /* Coalesce consecutive pointer-move (same button mask) and resize events in place
      * so high-polling-rate mice never build a multi-frame backlog. */
-    if (w->ev_head != w->ev_tail &&
-        (ev->kind == GUI_WL_POINTER_MOVE || ev->kind == GUI_WL_RESIZE)) {
+    if (w->ev_head != w->ev_tail) {
         uint32_t prev = (w->ev_tail + EV_CAP - 1u) % EV_CAP;
-        if (w->evq[prev].kind == ev->kind &&
+        if ((ev->kind == GUI_WL_POINTER_MOVE || ev->kind == GUI_WL_RESIZE) &&
+            w->evq[prev].kind == ev->kind &&
             (ev->kind != GUI_WL_POINTER_MOVE || w->evq[prev].code == ev->code)) {
             w->evq[prev] = *ev;
+            return;
+        }
+        if (ev->kind == GUI_WL_POINTER_SCROLL &&
+            w->evq[prev].kind == GUI_WL_POINTER_SCROLL &&
+            ((w->evq[prev].flags & 4u) == (ev->flags & 4u))) {
+            w->evq[prev].x += ev->x;
+            w->evq[prev].y += ev->y;
+            w->evq[prev].flags |= ev->flags;
+            w->evq[prev].timestamp_ns = ev->timestamp_ns;
             return;
         }
     }
@@ -640,12 +654,10 @@ static void ptr_axis(void *data, struct wl_pointer *p, uint32_t time_ms, uint32_
 {
     gui_wl *w = (gui_wl *)data;
     (void)p; (void)time_ms;
-    if (!w->scroll_has_v120) {
-        float v = (float)wl_fixed_to_double(val);
-        if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) w->scroll_dy += v;
-        else w->scroll_dx += v;
-        w->scroll_pending = 1;
-    }
+    float v = (float)wl_fixed_to_double(val);
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) w->scroll_dy += v;
+    else w->scroll_dx += v;
+    w->scroll_pending = 1;
 }
 
 static void ptr_frame(void *data, struct wl_pointer *p)
@@ -656,12 +668,19 @@ static void ptr_frame(void *data, struct wl_pointer *p)
         gui_wl_event ev;
         memset(&ev, 0, sizeof(ev));
         ev.kind = GUI_WL_POINTER_SCROLL;
-        ev.x = w->scroll_dx;
-        ev.y = w->scroll_dy;
+        if (w->scroll_has_v120) {
+            ev.x = w->scroll_v120_dx * 15.0f;
+            ev.y = w->scroll_v120_dy * 15.0f;
+        } else {
+            ev.x = w->scroll_dx;
+            ev.y = w->scroll_dy;
+        }
         ev.flags = (w->scroll_source ? 4u : 0u) | (w->scroll_stop ? 8u : 0u);
         ev.timestamp_ns = gui_wl_ticks_ns();
-        push_ev(w, &ev);
+        if (ev.x != 0.0f || ev.y != 0.0f)
+            push_ev(w, &ev);
         w->scroll_dx = w->scroll_dy = 0.0f;
+        w->scroll_v120_dx = w->scroll_v120_dy = 0.0f;
         w->scroll_stop = 0;
         w->scroll_pending = 0;
         w->scroll_has_v120 = 0;
@@ -691,8 +710,8 @@ static void ptr_axis_v120(void *data, struct wl_pointer *p, uint32_t axis, int32
     (void)p;
     w->scroll_has_v120 = 1;
     w->scroll_source = 0;
-    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) w->scroll_dy += notches;
-    else w->scroll_dx += notches;
+    if (axis == WL_POINTER_AXIS_VERTICAL_SCROLL) w->scroll_v120_dy += notches;
+    else w->scroll_v120_dx += notches;
     w->scroll_pending = 1;
 }
 
@@ -773,8 +792,18 @@ static void offer_mime(void *data, struct wl_data_offer *offer, const char *mime
 {
     gui_wl *w = (gui_wl *)data;
     if (!mime) return;
-    if (strcmp(mime, "text/plain;charset=utf-8") == 0 || strcmp(mime, "UTF8_STRING") == 0) {
-        if (offer == w->sel_offer || !w->sel_offer) w->sel_has_utf8 = 1;
+    int is_utf8 = (strcmp(mime, "text/plain;charset=utf-8") == 0 || strcmp(mime, "UTF8_STRING") == 0 || strcmp(mime, "text/plain") == 0);
+    int is_png = (strcmp(mime, "image/png") == 0);
+    int is_jpeg = (strcmp(mime, "image/jpeg") == 0 || strcmp(mime, "image/jpg") == 0);
+    if (offer == w->pending_offer) {
+        if (is_utf8) w->pending_has_utf8 = 1;
+        if (is_png) w->pending_has_png = 1;
+        if (is_jpeg) w->pending_has_jpeg = 1;
+    }
+    if (offer == w->sel_offer) {
+        if (is_utf8) w->sel_has_utf8 = 1;
+        if (is_png) w->sel_has_png = 1;
+        if (is_jpeg) w->sel_has_jpeg = 1;
     }
     if (strcmp(mime, "text/uri-list") == 0) {
         w->dnd_has_uri = 1;
@@ -790,6 +819,10 @@ static void ddev_offer(void *data, struct wl_data_device *dd, struct wl_data_off
 {
     gui_wl *w = (gui_wl *)data;
     (void)dd;
+    w->pending_offer = id;
+    w->pending_has_utf8 = 0;
+    w->pending_has_png = 0;
+    w->pending_has_jpeg = 0;
     wl_data_offer_add_listener(id, &offer_listener, w);
 }
 static void ddev_enter(void *data, struct wl_data_device *dd, uint32_t serial,
@@ -862,7 +895,16 @@ static void ddev_selection(void *data, struct wl_data_device *dd, struct wl_data
     (void)dd;
     if (w->sel_offer && w->sel_offer != id) wl_data_offer_destroy(w->sel_offer);
     w->sel_offer = id;
-    w->sel_has_utf8 = id ? 1 : 0;
+    if (id && id == w->pending_offer) {
+        w->sel_has_utf8 = w->pending_has_utf8;
+        w->sel_has_png = w->pending_has_png;
+        w->sel_has_jpeg = w->pending_has_jpeg;
+        w->pending_offer = NULL;
+    } else {
+        w->sel_has_utf8 = id ? 1 : 0;
+        w->sel_has_png = 0;
+        w->sel_has_jpeg = 0;
+    }
 }
 static const struct wl_data_device_listener ddev_listener = {
     .data_offer = ddev_offer,
@@ -1201,10 +1243,53 @@ void gui_wl_set_text_input(gui_wl *w, int enabled,
     }
 }
 
+static size_t read_offer_pipe_bin(gui_wl *w, struct wl_data_offer *offer, const char *mime, uint8_t *out, size_t cap)
+{
+    int fds[2];
+    size_t got = 0;
+    struct pollfd pfd;
+    if (!offer || !out || cap == 0) return 0;
+    if (pipe2(fds, O_CLOEXEC) != 0) return 0;
+    wl_data_offer_receive(offer, mime, fds[1]);
+    wl_display_flush(w->display);
+    close(fds[1]);
+    pfd.fd = fds[0];
+    pfd.events = POLLIN;
+    while (got < cap && poll(&pfd, 1, 400) > 0) {
+        ssize_t n = read(fds[0], out + got, cap - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    close(fds[0]);
+    return got;
+}
+
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap)
 {
     if (!w || !w->sel_offer || !out_buf || cap < 2) return 0;
+    if (!w->sel_has_utf8 && (w->sel_has_png || w->sel_has_jpeg)) return 0;
     return read_offer_pipe(w, w->sel_offer, "text/plain;charset=utf-8", out_buf, cap);
+}
+
+size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *out_is_jpeg)
+{
+    if (out_is_jpeg) *out_is_jpeg = 0;
+    if (!w || !w->sel_offer || !out_buf || cap < 32) return 0;
+    if (w->sel_has_png) {
+        size_t n = read_offer_pipe_bin(w, w->sel_offer, "image/png", out_buf, cap);
+        if (n >= 33) {
+            if (out_is_jpeg) *out_is_jpeg = 0;
+            return n;
+        }
+    }
+    if (w->sel_has_jpeg) {
+        size_t n = read_offer_pipe_bin(w, w->sel_offer, "image/jpeg", out_buf, cap);
+        if (n >= 32) {
+            if (out_is_jpeg) *out_is_jpeg = 1;
+            return n;
+        }
+    }
+    return 0;
 }
 
 int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)

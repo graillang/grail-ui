@@ -88,6 +88,7 @@ void gui_wl_set_text_input(gui_wl *w, int enabled,
 
 /* Bidirectional clipboard (UTF-8). gui_wl_clipboard_get returns bytes written (NUL-terminated). */
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap);
+size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *out_is_jpeg);
 int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len);
 
 /* Sleep efficiently (0% CPU via poll) until an event arrives or timeout_ms elapses.
