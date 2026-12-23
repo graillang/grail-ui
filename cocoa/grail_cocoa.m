@@ -85,7 +85,7 @@ static uint32_t cocoa_mods_to_wl(NSEventModifierFlags flags)
     if (flags & NSEventModifierFlagShift)   m |= GUI_WL_MOD_LSHIFT;
     if (flags & NSEventModifierFlagControl) m |= GUI_WL_MOD_LCTRL;
     if (flags & NSEventModifierFlagOption)  m |= GUI_WL_MOD_LALT;
-    if (flags & NSEventModifierFlagCommand) m |= GUI_WL_MOD_LSUPER;
+    if (flags & NSEventModifierFlagCommand) m |= GUI_WL_MOD_LCTRL;
     return m;
 }
 
