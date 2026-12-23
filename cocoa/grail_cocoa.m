@@ -17,7 +17,11 @@
 #define EVQ_CAP 512u
 
 @class GrailWindowDelegate;
-@class GrailMetalView;
+
+@interface GrailMetalView : NSView <NSTextInputClient>
+@property (nonatomic, assign) gui_wl *owner;
+@property (nonatomic, strong) NSTrackingArea *trackingArea;
+@end
 
 @interface GrailObjState : NSObject
 @property (nonatomic, strong) NSWindow *window;
@@ -325,11 +329,6 @@ static void sync_drawable_size(gui_wl *w, int emit_resize)
 }
 @end
 
-@interface GrailMetalView : NSView <NSTextInputClient>
-@property (nonatomic, assign) gui_wl *owner;
-@property (nonatomic, strong) NSTrackingArea *trackingArea;
-@end
-
 @implementation GrailMetalView
 
 - (CALayer *)makeBackingLayer
@@ -469,7 +468,13 @@ static void sync_drawable_size(gui_wl *w, int emit_resize)
     if (!w) return;
     uint32_t hid = mac_keycode_to_hid([event keyCode]);
     w->mods = cocoa_mods_to_wl([event modifierFlags]);
-    if (hid != 0u) {
+    if (([event modifierFlags] & NSEventModifierFlagCommand) &&
+        ([event keyCode] == kVK_ANSI_Q || [event keyCode] == kVK_ANSI_W)) {
+        [[self window] performClose:nil];
+        return;
+    }
+    /* While composing, keys belong to the input method. */
+    if (hid != 0u && ![self hasMarkedText]) {
         gui_wl_event ev;
         memset(&ev, 0, sizeof(ev));
         ev.kind = GUI_WL_KEY;
