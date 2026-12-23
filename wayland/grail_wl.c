@@ -1,7 +1,7 @@
 /* grail_wl.c - Pure native Wayland platform layer for grail-ui (zero SDL).
  * Implements: xdg-shell, xdg-decoration, fractional-scale + viewporter, cursor-shape,
  * xkbcommon keyboard + repeat, pointer + 1:1 trackpad scroll, text-input-v3 IME
- * (with surrounding text), clipboard + DnD file drop, linux-dmabuf-v1 GPU discovery,
+ * clipboard + DnD file drop, linux-dmabuf-v1 GPU discovery,
  * and immediate wl_shm CPU first-frame. */
 #define _GNU_SOURCE
 #include "grail_wl.h"
@@ -1250,8 +1250,7 @@ void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape)
 }
 
 void gui_wl_set_text_input(gui_wl *w, int enabled,
-                           int32_t x, int32_t y, int32_t width, int32_t height,
-                           const char *surrounding_utf8, int32_t cursor_byte, int32_t anchor_byte)
+                           int32_t x, int32_t y, int32_t width, int32_t height)
 {
     if (!w || !w->text_input) return;
     if (enabled) {
@@ -1260,8 +1259,6 @@ void gui_wl_set_text_input(gui_wl *w, int enabled,
             w->ti_enabled = 1;
         }
         zwp_text_input_v3_set_cursor_rectangle(w->text_input, x, y, width > 0 ? width : 1, height > 0 ? height : 18);
-        if (surrounding_utf8)
-            zwp_text_input_v3_set_surrounding_text(w->text_input, surrounding_utf8, cursor_byte, anchor_byte);
         zwp_text_input_v3_commit(w->text_input);
     } else if (w->ti_enabled) {
         zwp_text_input_v3_disable(w->text_input);

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `gui_vk_push_rect`, `_spinner`, `_icon`, `_glyph` and `_glyph_sweep` take a descriptor struct, and `gui_wl_set_text_input` drops its unused surrounding-text arguments, so Grail can call them on macOS arm64.
 - Added native Windows (`win32/grail_win32.c`, Win32 + DWM + IMM32 + clipboard/PNG/DIB + async file dialog) and macOS (`cocoa/grail_cocoa.m`, Cocoa `NSWindow` + `NSVisualEffectView` + `CAMetalLayer` + `NSTextInputClient` + pasteboard/PNG + `NSOpenPanel`) platform layers implementing the `gui_wl_*` ABI, cross-platform Win32/Metal Vulkan surface dispatch in `gpu/grail_ui_vk.c` + `gpu/grail_graphics_crossplatform.patch`, and OS-gated `ui_access.grl` / `ui_bidi.grl`.
 - Redesigned the `ui_quad.frag` vector Settings cog (`kind == 8`) as a crisp 6-tooth Lucide/macOS-style outline gear and refined the minimal outline microphone (`kind == 5`) with a clearer capsule-to-cradle air gap and delicate base foot.
 - Added gentle radial pillow-lens refraction across the Liquid Glass body and unified whole-panel lighter frost (~4.0 px sigma across rim and body, replacing the sharp-lip vs 6.5 px center-only blur seam) in `liquid_glass.frag` and `grail_ui_vk.c`.

@@ -874,12 +874,8 @@ void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape)
 }
 
 void gui_wl_set_text_input(gui_wl *w, int enabled,
-                           int32_t x, int32_t y, int32_t width, int32_t height,
-                           const char *surrounding_utf8, int32_t cursor_byte, int32_t anchor_byte)
+                           int32_t x, int32_t y, int32_t width, int32_t height)
 {
-    (void)surrounding_utf8;
-    (void)cursor_byte;
-    (void)anchor_byte;
     if (!w)
         return;
     w->ime_enabled = enabled;

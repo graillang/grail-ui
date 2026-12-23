@@ -749,25 +749,19 @@ static gpu_prim *alloc_prim(gui_vk *r, int layer)
     }
 }
 
-void gui_vk_push_rect(gui_vk *r, int layer,
-                      float x, float y, float w, float h,
-                      float cx, float cy, float cw, float ch,
-                      float radius, float squircle_n, float border_px,
-                      uint32_t top_rgb, float top_a,
-                      uint32_t bot_rgb, float bot_a,
-                      uint32_t brd_rgb, float brd_a)
+void gui_vk_push_rect(gui_vk *r, int layer, const gui_vk_rect_desc *d)
 {
     gpu_prim *p = alloc_prim(r, layer);
-    if (!p || w <= 0.0f || h <= 0.0f) return;
-    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
-    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
+    if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
+    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
-    rgb_to_f(top_rgb, p->top_col); p->top_col[3] = top_a;
-    rgb_to_f(bot_rgb, p->bot_col); p->bot_col[3] = bot_a;
-    rgb_to_f(brd_rgb, p->brd_col); p->brd_col[3] = brd_a;
-    p->params[0] = radius;
-    p->params[1] = squircle_n;
-    p->params[2] = border_px;
+    rgb_to_f(d->top_rgb, p->top_col); p->top_col[3] = d->top_a;
+    rgb_to_f(d->bot_rgb, p->bot_col); p->bot_col[3] = d->bot_a;
+    rgb_to_f(d->brd_rgb, p->brd_col); p->brd_col[3] = d->brd_a;
+    p->params[0] = d->radius;
+    p->params[1] = d->squircle_n;
+    p->params[2] = d->border_px;
     p->params[3] = 0.0f; /* rect */
     p->extra[0] = p->extra[1] = p->extra[2] = p->extra[3] = 0.0f;
 }
@@ -795,114 +789,96 @@ void gui_vk_push_glow(gui_vk *r,
     p->extra[3] = intensity;
 }
 
-void gui_vk_push_spinner(gui_vk *r, int layer,
-                         float cx, float cy, float radius, float stroke_px,
-                         float clip_x, float clip_y, float clip_w, float clip_h,
-                         uint32_t rgb, float alpha, float phase_rad)
+void gui_vk_push_spinner(gui_vk *r, int layer, const gui_vk_spinner_desc *d)
 {
     gpu_prim *p;
     float pad, half;
-    if (!r || radius <= 0.5f || alpha <= 0.002f) return;
+    if (!r || d->radius <= 0.5f || d->alpha <= 0.002f) return;
     p = alloc_prim(r, layer);
     if (!p) return;
-    pad = stroke_px + 2.0f;
-    half = radius + pad;
-    p->rect[0] = cx - half; p->rect[1] = cy - half;
+    pad = d->stroke_px + 2.0f;
+    half = d->radius + pad;
+    p->rect[0] = d->cx - half; p->rect[1] = d->cy - half;
     p->rect[2] = half * 2.0f; p->rect[3] = half * 2.0f;
-    p->clip[0] = clip_x; p->clip[1] = clip_y; p->clip[2] = clip_w; p->clip[3] = clip_h;
+    p->clip[0] = d->clip_x; p->clip[1] = d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
-    rgb_to_f(rgb, p->top_col); p->top_col[3] = alpha;
+    rgb_to_f(d->rgb, p->top_col); p->top_col[3] = d->alpha;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
     p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
-    p->params[0] = radius;
+    p->params[0] = d->radius;
     p->params[1] = 2.0f;
-    p->params[2] = stroke_px;
+    p->params[2] = d->stroke_px;
     p->params[3] = 3.0f; /* anti-aliased radial comet-ring spinner */
-    p->extra[0] = phase_rad;
+    p->extra[0] = d->phase_rad;
     p->extra[1] = 0.0f;
     p->extra[2] = 0.0f;
     p->extra[3] = 0.0f;
 }
 
-void gui_vk_push_icon(gui_vk *r, int layer, int icon_kind,
-                      float cx, float cy, float radius, float stroke_px,
-                      float clip_x, float clip_y, float clip_w, float clip_h,
-                      uint32_t rgb, float alpha, float extra0)
+void gui_vk_push_icon(gui_vk *r, int layer, const gui_vk_icon_desc *d)
 {
     gpu_prim *p;
     float half;
-    if (!r || radius <= 1.0f || alpha <= 0.002f) return;
+    if (!r || d->radius <= 1.0f || d->alpha <= 0.002f) return;
     p = alloc_prim(r, layer);
     if (!p) return;
-    half = radius + stroke_px + 3.0f;
-    p->rect[0] = cx - half; p->rect[1] = cy - half;
+    half = d->radius + d->stroke_px + 3.0f;
+    p->rect[0] = d->cx - half; p->rect[1] = d->cy - half;
     p->rect[2] = half * 2.0f; p->rect[3] = half * 2.0f;
-    p->clip[0] = clip_x; p->clip[1] = clip_y; p->clip[2] = clip_w; p->clip[3] = clip_h;
+    p->clip[0] = d->clip_x; p->clip[1] = d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
-    rgb_to_f(rgb, p->top_col); p->top_col[3] = alpha;
+    rgb_to_f(d->rgb, p->top_col); p->top_col[3] = d->alpha;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
     p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
-    p->params[0] = radius;
+    p->params[0] = d->radius;
     p->params[1] = 2.0f;
-    p->params[2] = stroke_px;
-    p->params[3] = (float)icon_kind;
-    p->extra[0] = extra0;
+    p->params[2] = d->stroke_px;
+    p->params[3] = (float)d->icon_kind;
+    p->extra[0] = d->extra0;
     p->extra[1] = 0.0f;
     p->extra[2] = 0.0f;
     p->extra[3] = 0.0f;
 }
 
-void gui_vk_push_glyph(gui_vk *r, int layer,
-                       float x, float y, float w, float h,
-                       float cx, float cy, float cw, float ch,
-                       float u0, float v0, float u1, float v1,
-                       uint32_t tex_id, uint32_t tint_rgb, float tint_a,
-                       int is_color, int nearest)
+void gui_vk_push_glyph(gui_vk *r, int layer, const gui_vk_glyph_desc *d)
 {
     gpu_prim *p;
-    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live) return;
+    if (!r || d->tex_id == 0 || d->tex_id >= GUI_MAX_TEX || !r->textures[d->tex_id].live) return;
     p = alloc_prim(r, layer);
-    if (!p || w <= 0.0f || h <= 0.0f) return;
-    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
-    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
-    p->uv[0] = u0; p->uv[1] = v0; p->uv[2] = u1; p->uv[3] = v1;
-    rgb_to_f(tint_rgb, p->top_col); p->top_col[3] = tint_a;
+    if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
+    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
+    p->uv[0] = d->u0; p->uv[1] = d->v0; p->uv[2] = d->u1; p->uv[3] = d->v1;
+    rgb_to_f(d->tint_rgb, p->top_col); p->top_col[3] = d->tint_a;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
     p->brd_col[0] = p->brd_col[1] = p->brd_col[2] = p->brd_col[3] = 0.0f;
     p->params[0] = 0.0f; p->params[1] = 2.0f; p->params[2] = 0.0f;
     p->params[3] = 1.0f; /* glyph / image */
-    p->extra[0] = (float)r->textures[tex_id].bindless;
-    p->extra[1] = is_color ? 1.0f : 0.0f;
-    p->extra[2] = nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
+    p->extra[0] = (float)r->textures[d->tex_id].bindless;
+    p->extra[1] = d->is_color ? 1.0f : 0.0f;
+    p->extra[2] = d->nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
     p->extra[3] = 0.0f;
 }
 
-void gui_vk_push_glyph_sweep(gui_vk *r, int layer,
-                             float x, float y, float w, float h,
-                             float cx, float cy, float cw, float ch,
-                             float u0, float v0, float u1, float v1,
-                             uint32_t tex_id, uint32_t tint_rgb, float tint_a,
-                             int nearest, int sweep_mode,
-                             float sweep_center_x, float sweep_half_px,
-                             uint32_t mid_rgb, uint32_t peak_rgb)
+void gui_vk_push_glyph_sweep(gui_vk *r, int layer, const gui_vk_glyph_sweep_desc *d)
 {
     gpu_prim *p;
-    if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live) return;
+    if (!r || d->tex_id == 0 || d->tex_id >= GUI_MAX_TEX || !r->textures[d->tex_id].live) return;
     p = alloc_prim(r, layer);
-    if (!p || w <= 0.0f || h <= 0.0f) return;
-    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
-    p->clip[0] = cx; p->clip[1] = cy; p->clip[2] = cw; p->clip[3] = ch;
-    p->uv[0] = u0; p->uv[1] = v0; p->uv[2] = u1; p->uv[3] = v1;
-    rgb_to_f(tint_rgb, p->top_col); p->top_col[3] = tint_a;
-    rgb_to_f(mid_rgb, p->bot_col);  p->bot_col[3] = 1.0f;
-    rgb_to_f(peak_rgb, p->brd_col); p->brd_col[3] = 1.0f;
-    p->params[0] = sweep_center_x;
-    p->params[1] = sweep_half_px;
-    p->params[2] = (float)sweep_mode;
+    if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
+    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
+    p->uv[0] = d->u0; p->uv[1] = d->v0; p->uv[2] = d->u1; p->uv[3] = d->v1;
+    rgb_to_f(d->tint_rgb, p->top_col); p->top_col[3] = d->tint_a;
+    rgb_to_f(d->mid_rgb, p->bot_col);  p->bot_col[3] = 1.0f;
+    rgb_to_f(d->peak_rgb, p->brd_col); p->brd_col[3] = 1.0f;
+    p->params[0] = d->sweep_center_x;
+    p->params[1] = d->sweep_half_px;
+    p->params[2] = (float)d->sweep_mode;
     p->params[3] = 1.0f; /* glyph */
-    p->extra[0] = (float)r->textures[tex_id].bindless;
+    p->extra[0] = (float)r->textures[d->tex_id].bindless;
     p->extra[1] = 0.0f;
-    p->extra[2] = nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
+    p->extra[2] = d->nearest ? (float)GR_SAMPLER_POINT_CLAMP : (float)GR_SAMPLER_LINEAR_CLAMP;
     p->extra[3] = 0.0f;
 }
 

@@ -63,13 +63,26 @@ void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, 
 
 /* Push an analytical SDF squircle/rounded rect.
  * layer: 0 = base scene (behind Liquid Glass), 1 = overlay (above Liquid Glass). */
-void gui_vk_push_rect(gui_vk *r, int layer,
-                      float x, float y, float w, float h,
-                      float cx, float cy, float cw, float ch,
-                      float radius, float squircle_n, float border_px,
-                      uint32_t top_rgb, float top_a,
-                      uint32_t bot_rgb, float bot_a,
-                      uint32_t brd_rgb, float brd_a);
+typedef struct gui_vk_rect_desc {
+    float x;
+    float y;
+    float w;
+    float h;
+    float cx;
+    float cy;
+    float cw;
+    float ch;
+    float radius;
+    float squircle_n;
+    float border_px;
+    uint32_t top_rgb;
+    float top_a;
+    uint32_t bot_rgb;
+    float bot_a;
+    uint32_t brd_rgb;
+    float brd_a;
+} gui_vk_rect_desc;
+void gui_vk_push_rect(gui_vk *r, int layer, const gui_vk_rect_desc *d);
 
 /* Push an animated bottom mode-color ambient glow into the base scene. */
 void gui_vk_push_glow(gui_vk *r,
@@ -77,35 +90,87 @@ void gui_vk_push_glow(gui_vk *r,
                       uint32_t primary_rgb, uint32_t secondary_rgb,
                       float intensity, float height_frac, float rim_strength, float focus_x);
 
+/* Descriptors keep these calls register-only: macOS arm64 packs stack arguments. */
 /* Push a textured glyph (is_color=0) or RGBA image/emoji (is_color=1).
  * layer: 0 = base scene (behind glass), 1 = overlay (above glass). */
 /* Push a smooth anti-aliased radial comet-ring spinner into the given layer. */
-void gui_vk_push_spinner(gui_vk *r, int layer,
-                         float cx, float cy, float radius, float stroke_px,
-                         float clip_x, float clip_y, float clip_w, float clip_h,
-                         uint32_t rgb, float alpha, float phase_rad);
+typedef struct gui_vk_spinner_desc {
+    float cx;
+    float cy;
+    float radius;
+    float stroke_px;
+    float clip_x;
+    float clip_y;
+    float clip_w;
+    float clip_h;
+    uint32_t rgb;
+    float alpha;
+    float phase_rad;
+} gui_vk_spinner_desc;
+void gui_vk_push_spinner(gui_vk *r, int layer, const gui_vk_spinner_desc *d);
 
 /* Push a native GPU SDF icon (kind 4 = paper airplane, kind 5 = minimal mic). */
-void gui_vk_push_icon(gui_vk *r, int layer, int icon_kind,
-                      float cx, float cy, float radius, float stroke_px,
-                      float clip_x, float clip_y, float clip_w, float clip_h,
-                      uint32_t rgb, float alpha, float extra0);
+typedef struct gui_vk_icon_desc {
+    int32_t icon_kind;
+    float cx;
+    float cy;
+    float radius;
+    float stroke_px;
+    float clip_x;
+    float clip_y;
+    float clip_w;
+    float clip_h;
+    uint32_t rgb;
+    float alpha;
+    float extra0;
+} gui_vk_icon_desc;
+void gui_vk_push_icon(gui_vk *r, int layer, const gui_vk_icon_desc *d);
 
-void gui_vk_push_glyph(gui_vk *r, int layer,
-                       float x, float y, float w, float h,
-                       float cx, float cy, float cw, float ch,
-                       float u0, float v0, float u1, float v1,
-                       uint32_t tex_id, uint32_t tint_rgb, float tint_a,
-                       int is_color, int nearest);
+typedef struct gui_vk_glyph_desc {
+    float x;
+    float y;
+    float w;
+    float h;
+    float cx;
+    float cy;
+    float cw;
+    float ch;
+    float u0;
+    float v0;
+    float u1;
+    float v1;
+    uint32_t tex_id;
+    uint32_t tint_rgb;
+    float tint_a;
+    int32_t is_color;
+    int32_t nearest;
+} gui_vk_glyph_desc;
+void gui_vk_push_glyph(gui_vk *r, int layer, const gui_vk_glyph_desc *d);
 
-void gui_vk_push_glyph_sweep(gui_vk *r, int layer,
-                             float x, float y, float w, float h,
-                             float cx, float cy, float cw, float ch,
-                             float u0, float v0, float u1, float v1,
-                             uint32_t tex_id, uint32_t tint_rgb, float tint_a,
-                             int nearest, int sweep_mode,
-                             float sweep_center_x, float sweep_half_px,
-                             uint32_t mid_rgb, uint32_t peak_rgb);
+typedef struct gui_vk_glyph_sweep_desc {
+    float x;
+    float y;
+    float w;
+    float h;
+    float cx;
+    float cy;
+    float cw;
+    float ch;
+    float u0;
+    float v0;
+    float u1;
+    float v1;
+    uint32_t tex_id;
+    uint32_t tint_rgb;
+    float tint_a;
+    int32_t nearest;
+    int32_t sweep_mode;
+    float sweep_center_x;
+    float sweep_half_px;
+    uint32_t mid_rgb;
+    uint32_t peak_rgb;
+} gui_vk_glyph_sweep_desc;
+void gui_vk_push_glyph_sweep(gui_vk *r, int layer, const gui_vk_glyph_sweep_desc *d);
 
 /* Push a Liquid Glass panel (evaluated over the Dual-Kawase blurred + sharp base scene). */
 typedef struct gui_vk_glass_desc {

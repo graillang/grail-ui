@@ -83,8 +83,7 @@ void gui_wl_set_title(gui_wl *w, const char *title);
 void gui_wl_set_transparent(gui_wl *w, int transparent);
 void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape);
 void gui_wl_set_text_input(gui_wl *w, int enabled,
-                           int32_t x, int32_t y, int32_t width, int32_t height,
-                           const char *surrounding_utf8, int32_t cursor_byte, int32_t anchor_byte);
+                           int32_t x, int32_t y, int32_t width, int32_t height);
 
 /* Bidirectional clipboard (UTF-8). gui_wl_clipboard_get returns bytes written (NUL-terminated). */
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap);
