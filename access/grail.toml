@@ -3,7 +3,7 @@ name = "grail-ui-access"
 version = "0.2.0"
 entry = "tests/adapter.grl"
 license = "MIT"
-repository = "https://github.com/sashaduke/grail-ui"
+repository = "https://github.com/graillang/grail-ui"
 
 [exports]
 ui_access = ["Bridge", "Role", "TextRun", "open"]
