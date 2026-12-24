@@ -29,6 +29,8 @@ public class GrailActivity extends NativeActivity {
 
     private static native void key(int code);
 
+    private static native void link();
+
     @Override
     protected void onCreate(Bundle state) {
         // NativeActivity opens the library itself, which does not bind native methods.
@@ -46,7 +48,8 @@ public class GrailActivity extends NativeActivity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        setIntent(intent); // a link that arrives while the app is open
+        setIntent(intent);
+        link(); // it arrived while the app is open, which may change no focus
     }
 
     /** Called by native code: shows or hides the keyboard. */

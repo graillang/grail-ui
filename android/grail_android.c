@@ -373,6 +373,15 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_edit(JNIEnv *env, jclass c
     if (w->app) ALooper_wake(w->app->looper);
 }
 
+/* A link came in: the focus event is when the UI looks for one (gui_wl_take_link). */
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_link(JNIEnv *env, jclass c)
+{
+    gui_wl *w = &g_window;
+    (void)env; (void)c;
+    push_event(w, GUI_WL_FOCUS, 0, 1u, 0.0f, 0.0f, NULL);
+    if (w->app) ALooper_wake(w->app->looper);
+}
+
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_key(JNIEnv *env, jclass c, jint code)
 {
     gui_wl *w = &g_window;
