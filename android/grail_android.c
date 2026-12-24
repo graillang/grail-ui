@@ -12,6 +12,7 @@
 #include <jni.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -40,6 +41,7 @@ struct gui_wl {
 
 extern int32_t app_main_v1(void);
 static gui_wl g_window;
+static pthread_mutex_t g_queue = PTHREAD_MUTEX_INITIALIZER; /* the keyboard writes from the Java thread */
 
 uint64_t gui_wl_ticks_ns(void)
 {
@@ -48,7 +50,8 @@ uint64_t gui_wl_ticks_ns(void)
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 
-static gui_wl_event *push(gui_wl *w, uint32_t kind)
+/* Adds an event; the caller holds g_queue. */
+static gui_wl_event *append(gui_wl *w, uint32_t kind)
 {
     gui_wl_event *e;
     if (w->count == QUEUE) { /* drop the oldest */
@@ -64,19 +67,29 @@ static gui_wl_event *push(gui_wl *w, uint32_t kind)
     return e;
 }
 
+static void push_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text)
+{
+    gui_wl_event *e;
+    pthread_mutex_lock(&g_queue);
+    e = append(w, kind);
+    e->code = code;
+    e->flags = flags;
+    e->x = x;
+    e->y = y;
+    if (text) snprintf(e->text, sizeof(e->text), "%s", text);
+    pthread_mutex_unlock(&g_queue);
+}
+
+static void push(gui_wl *w, uint32_t kind) { push_event(w, kind, 0, 0, w->x, w->y, NULL); }
+
 static void button(gui_wl *w, int down)
 {
-    gui_wl_event *e = push(w, GUI_WL_POINTER_BUTTON);
-    e->code = 1u | (1u << 16);
-    e->flags = down ? 1u : 0u;
+    push_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), down ? 1u : 0u, w->x, w->y, NULL);
 }
 
 static void scroll(gui_wl *w, float dy, int stop)
 {
-    gui_wl_event *e = push(w, GUI_WL_POINTER_SCROLL);
-    e->x = 0.0f;
-    e->y = dy;
-    e->flags = (1u << 2) | (stop ? 1u << 3 : 0u);
+    push_event(w, GUI_WL_POINTER_SCROLL, 0, (1u << 2) | (stop ? 1u << 3 : 0u), 0.0f, dy, NULL);
 }
 
 static JNIEnv *env_of(gui_wl *w)
@@ -157,15 +170,15 @@ static int32_t on_input(struct android_app *app, AInputEvent *in)
         int down = AKeyEvent_getAction(in) == AKEY_EVENT_ACTION_DOWN;
         uint32_t code = hid(AKeyEvent_getKeyCode(in));
         if (code) {
-            gui_wl_event *e = push(w, GUI_WL_KEY);
-            e->code = code;
-            e->flags = (down ? 1u : 0u) | (AKeyEvent_getRepeatCount(in) > 0 ? 2u : 0u);
+            push_event(w, GUI_WL_KEY, code, (down ? 1u : 0u) | (AKeyEvent_getRepeatCount(in) > 0 ? 2u : 0u), 0.0f, 0.0f, NULL);
             return 1;
         }
         if (down) {
             uint32_t ch = unicode_of(w, in);
             if (ch >= 32u) {
-                utf8(push(w, GUI_WL_TEXT)->text, ch);
+                char text[5];
+                utf8(text, ch);
+                push_event(w, GUI_WL_TEXT, 0, 0, 0.0f, 0.0f, text);
                 return 1;
             }
         }
@@ -239,7 +252,7 @@ static void on_command(struct android_app *app, int32_t command)
     case APP_CMD_GAINED_FOCUS:
     case APP_CMD_LOST_FOCUS:
         w->focused = command == APP_CMD_GAINED_FOCUS;
-        push(w, GUI_WL_FOCUS)->flags = (uint32_t)w->focused;
+        push_event(w, GUI_WL_FOCUS, 0, (uint32_t)w->focused, 0.0f, 0.0f, NULL);
         break;
     default: break;
     }
@@ -316,16 +329,69 @@ static void fling(gui_wl *w)
     }
 }
 
+static int take(gui_wl *w, gui_wl_event *out, int remove)
+{
+    int had;
+    pthread_mutex_lock(&g_queue);
+    had = w->count > 0;
+    if (had) {
+        *out = w->queue[w->head];
+        if (remove) {
+            w->head = (w->head + 1u) % QUEUE;
+            --w->count;
+        }
+    }
+    pthread_mutex_unlock(&g_queue);
+    return had;
+}
+
+/* What the keyboard's field did (GrailActivity), on the Java thread. Text goes in whole UTF-8
+ * pieces that fit an event. */
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_edit(JNIEnv *env, jclass c, jint backspaces, jstring text)
+{
+    gui_wl *w = &g_window;
+    const jchar *u = (*env)->GetStringChars(env, text, NULL);
+    jsize n = (*env)->GetStringLength(env, text);
+    char piece[500];
+    size_t used = 0;
+    (void)c;
+    for (; backspaces > 0; --backspaces) push_event(w, GUI_WL_KEY, 42, 1u, 0.0f, 0.0f, NULL);
+    for (jsize i = 0; u && i < n; ++i) {
+        uint32_t ch = u[i];
+        char one[5];
+        if (ch >= 0xd800u && ch < 0xdc00u && i + 1 < n) ch = 0x10000u + ((ch - 0xd800u) << 10) + (u[++i] - 0xdc00u);
+        utf8(one, ch);
+        if (used + strlen(one) >= sizeof(piece)) {
+            push_event(w, GUI_WL_TEXT, 0, 0, 0.0f, 0.0f, piece);
+            used = 0;
+        }
+        memcpy(piece + used, one, strlen(one) + 1);
+        used += strlen(one);
+    }
+    if (used) push_event(w, GUI_WL_TEXT, 0, 0, 0.0f, 0.0f, piece);
+    if (u) (*env)->ReleaseStringChars(env, text, u);
+    if (w->app) ALooper_wake(w->app->looper);
+}
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_key(JNIEnv *env, jclass c, jint code)
+{
+    gui_wl *w = &g_window;
+    uint32_t mapped = hid(code);
+    (void)env; (void)c;
+    if (!mapped) return;
+    push_event(w, GUI_WL_KEY, mapped, 1u, 0.0f, 0.0f, NULL);
+    push_event(w, GUI_WL_KEY, mapped, 0u, 0.0f, 0.0f, NULL);
+    if (w->app) ALooper_wake(w->app->looper);
+}
+
 /* Android sends a key only once the last was taken and drops those it cannot deliver in time, so
  * give the next one a moment to arrive before the caller spends a frame. */
 int gui_wl_peek_event(gui_wl *w, gui_wl_event *out)
 {
     uint64_t now = gui_wl_ticks_ns(), end = now + 8000000ull;
     if (now - w->taken_ns < 50000000ull)
-        for (; !w->count && now < end; now = gui_wl_ticks_ns()) pump(w, 2);
-    if (!w->count) return 0;
-    *out = w->queue[w->head];
-    return 1;
+        for (; !take(w, out, 0) && now < end; now = gui_wl_ticks_ns()) pump(w, 2);
+    return take(w, out, 0);
 }
 
 int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
@@ -342,11 +408,8 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         uint64_t now;
         int left;
         if (!w->pressed) fling(w);
-        if (w->count) {
-            *out = w->queue[w->head];
+        if (take(w, out, 1)) {
             w->taken_ns = gui_wl_ticks_ns();
-            w->head = (w->head + 1u) % QUEUE;
-            --w->count;
             if (out->kind == GUI_WL_TEXT) memcpy(w->last_text, out->text, sizeof(w->last_text));
             return 1;
         }
@@ -396,35 +459,28 @@ void gui_wl_set_title(gui_wl *w, const char *title) { (void)w; (void)title; }
 void gui_wl_set_transparent(gui_wl *w, int transparent) { (void)w; (void)transparent; }
 void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape) { (void)w; (void)shape; }
 
-/* Shows or hides the on-screen keyboard. Its keys arrive as KEY and TEXT events; composing text
- * (GUI_WL_PREEDIT) needs an InputConnection, which a NativeActivity does not offer. */
+static void call_activity(gui_wl *w, const char *name, const char *signature, jboolean value)
+{
+    JNIEnv *env = env_of(w);
+    jobject activity = w->app->activity->clazz;
+    jclass c;
+    jmethodID method;
+    if ((*env)->PushLocalFrame(env, 8) != 0) return;
+    c = (*env)->GetObjectClass(env, activity);
+    method = (*env)->GetMethodID(env, c, name, signature);
+    if (!threw(env) && method) (*env)->CallVoidMethod(env, activity, method, value);
+    threw(env);
+    (*env)->PopLocalFrame(env, NULL);
+}
+
+/* Shows or hides the on-screen keyboard; asked again while it is up, forgets what was typed: the
+ * caret is somewhere else. */
 void gui_wl_set_text_input(gui_wl *w, int enabled, int32_t x, int32_t y, int32_t width, int32_t height)
 {
-    JNIEnv *env;
     (void)x; (void)y; (void)width; (void)height;
-    if (enabled == w->text_input) return;
+    if (enabled && w->text_input) call_activity(w, "forget", "()V", JNI_FALSE);
+    else if (enabled != w->text_input) call_activity(w, "typing", "(Z)V", enabled ? JNI_TRUE : JNI_FALSE);
     w->text_input = enabled;
-    env = env_of(w);
-    if ((*env)->PushLocalFrame(env, 16) != 0) return;
-    {
-        jobject activity = w->app->activity->clazz, view = decor_view(env, activity), imm;
-        jclass ac = (*env)->GetObjectClass(env, activity), ic, vc = (*env)->GetObjectClass(env, view);
-        imm = (*env)->CallObjectMethod(env, activity,
-            (*env)->GetMethodID(env, ac, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"),
-            (*env)->NewStringUTF(env, "input_method"));
-        ic = (*env)->GetObjectClass(env, imm);
-        if (enabled) {
-            (*env)->CallBooleanMethod(env, imm,
-                (*env)->GetMethodID(env, ic, "showSoftInput", "(Landroid/view/View;I)Z"), view, (jint)2);
-        } else {
-            jobject token = (*env)->CallObjectMethod(env, view,
-                (*env)->GetMethodID(env, vc, "getWindowToken", "()Landroid/os/IBinder;"));
-            (*env)->CallBooleanMethod(env, imm,
-                (*env)->GetMethodID(env, ic, "hideSoftInputFromWindow", "(Landroid/os/IBinder;I)Z"), token, (jint)0);
-        }
-        threw(env);
-    }
-    (*env)->PopLocalFrame(env, NULL);
 }
 
 /* The clipboard's plain text, and what the system asked the app to open (a scanned pairing code). */

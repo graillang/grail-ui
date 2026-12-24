@@ -23,11 +23,11 @@ for abi in "${abis[@]}"; do
         *) echo "unsupported ABI $abi" >&2; exit 2 ;;
     esac
     obj=$work/$abi; mkdir -p "$obj" "$stage/lib/$abi"
-    cc=("$bin/$arch-linux-android29-clang" -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra)
+    cc=("$bin/$arch-linux-android30-clang" -std=gnu11 -O2 -fPIC -fvisibility=hidden -Wall -Wextra)
     if [[ ! -f $obj/hb.o || ! -f $obj/hb-raster-paint.o ]]; then
-        "$bin/$arch-linux-android29-clang++" -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -I"$HARFBUZZ/src" -c "$HARFBUZZ/src/harfbuzz.cc" -o "$obj/hb.o"
+        "$bin/$arch-linux-android30-clang++" -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -I"$HARFBUZZ/src" -c "$HARFBUZZ/src/harfbuzz.cc" -o "$obj/hb.o"
         for part in draw image paint; do
-            "$bin/$arch-linux-android29-clang++" -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -I"$HARFBUZZ/src" \
+            "$bin/$arch-linux-android30-clang++" -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -I"$HARFBUZZ/src" \
                 -c "$HARFBUZZ/src/hb-raster-$part.cc" -o "$obj/hb-raster-$part.o"
         done
     fi
@@ -40,14 +40,17 @@ for abi in "${abis[@]}"; do
     "${cc[@]}" -w -I"$glue" -c "$glue/android_native_app_glue.c" -o "$obj/glue.o"
     (cd "$root" && "$GRAIL" build --staticlib --release --target "android-$arch" --module-root src --module-root text/src \
         -o "$obj/libapp.a" examples/mobile/main.grl)
-    "$bin/$arch-linux-android29-clang++" -shared -static-libstdc++ -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
-        -Wl,-soname,libgrailapp.so -u ANativeActivity_onCreate -Wl,--export-dynamic-symbol=ANativeActivity_onCreate \
+    "$bin/$arch-linux-android30-clang++" -shared -static-libstdc++ -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
+        -Wl,-soname,libgrailapp.so -u ANativeActivity_onCreate -Wl,--export-dynamic-symbol=ANativeActivity_onCreate -Wl,--export-dynamic-symbol=Java_* \
         "$obj"/{glue,platform,ui_vk,hb,hb-raster-draw,hb-raster-image,hb-raster-paint}.o "$obj"/gfx_*.o "$obj/libapp.a" \
         -landroid -llog -ldl -lm -o "$stage/lib/$abi/libgrailapp.so"
 done
 
 "$tools/aapt2" link -o "$work/unaligned.apk" -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$root/android/AndroidManifest.xml"
-(cd "$stage" && zip -qr "$work/unaligned.apk" lib)
+jar=$ANDROID_HOME/platforms/android-35/android.jar; mkdir -p "$work/classes"
+"$JAVA_HOME/bin/javac" --release 11 -cp "$jar" -d "$work/classes" "$root"/android/java/ml/grail/ui/*.java
+"$tools/d8" --release --lib "$jar" --min-api 30 --output "$stage" "$work"/classes/ml/grail/ui/*.class
+(cd "$stage" && zip -qr "$work/unaligned.apk" classes.dex lib)
 "$tools/zipalign" -f -P 16 4 "$work/unaligned.apk" "$out"
 key=$work/debug.jks
 [[ -f $key ]] || "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$key" -storepass android -alias debug -keyalg RSA \
