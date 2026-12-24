@@ -37,6 +37,10 @@ extern struct gui_wl phone_window;
  * a UI thread waiting in it. */
 void phone_pump(gui_wl *w, int timeout_ms);
 void phone_wake(gui_wl *w);
+/* The platform: shows its photo picker, then calls phone_picked with a PNG or JPEG file the app may
+ * read, or NULL. */
+void phone_pick(gui_wl *w);
+void phone_picked(gui_wl *w, const char *path);
 
 void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text);
 void phone_down(gui_wl *w, float x, float y, uint64_t at_ns);

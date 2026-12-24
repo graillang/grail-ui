@@ -259,6 +259,17 @@ void *gui_wl_display(const gui_wl *w) { return app_of(w)->activity; }
 uint32_t gui_wl_pixel_width(const gui_wl *w) { return w->surface ? (uint32_t)ANativeWindow_getWidth(w->surface) : 0u; }
 uint32_t gui_wl_pixel_height(const gui_wl *w) { return w->surface ? (uint32_t)ANativeWindow_getHeight(w->surface) : 0u; }
 
+static size_t copy_out(JNIEnv *env, jstring from, char *out, size_t cap)
+{
+    const char *utf = from ? (*env)->GetStringUTFChars(env, from, NULL) : NULL;
+    size_t n = utf ? strlen(utf) : 0;
+    if (n >= cap) n = 0; /* never a clipped value */
+    if (utf && n) memcpy(out, utf, n);
+    if (utf) (*env)->ReleaseStringUTFChars(env, from, utf);
+    if (cap) out[n] = 0;
+    return n;
+}
+
 static void call_activity(gui_wl *w, const char *name, const char *signature, jboolean value)
 {
     JNIEnv *env = env_of(w);
@@ -271,6 +282,15 @@ static void call_activity(gui_wl *w, const char *name, const char *signature, jb
     if (!threw(env) && method) (*env)->CallVoidMethod(env, activity, method, value);
     threw(env);
     (*env)->PopLocalFrame(env, NULL);
+}
+
+void phone_pick(gui_wl *w) { call_activity(w, "pick", "()V", JNI_FALSE); }
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_picked(JNIEnv *env, jclass c, jstring path)
+{
+    char out[1024];
+    (void)c;
+    phone_picked(&phone_window, copy_out(env, path, out, sizeof(out)) ? out : NULL);
 }
 
 /* Shows or hides the on-screen keyboard; asked again while it is up, forgets what was typed: the
@@ -288,17 +308,6 @@ static jstring string_of(JNIEnv *env, jobject chars)
 {
     jclass c = (*env)->FindClass(env, "java/lang/Object");
     return chars ? (*env)->CallObjectMethod(env, chars, (*env)->GetMethodID(env, c, "toString", "()Ljava/lang/String;")) : NULL;
-}
-
-static size_t copy_out(JNIEnv *env, jstring from, char *out, size_t cap)
-{
-    const char *utf = from ? (*env)->GetStringUTFChars(env, from, NULL) : NULL;
-    size_t n = utf ? strlen(utf) : 0;
-    if (n >= cap) n = 0; /* never a clipped value */
-    if (utf && n) memcpy(out, utf, n);
-    if (utf) (*env)->ReleaseStringUTFChars(env, from, utf);
-    if (cap) out[n] = 0;
-    return n;
 }
 
 static jobject service(JNIEnv *env, gui_wl *w, const char *name)

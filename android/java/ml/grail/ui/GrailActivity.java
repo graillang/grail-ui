@@ -1,11 +1,17 @@
 package ml.grail.ui;
 
 import android.app.NativeActivity;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -15,6 +21,11 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
 /**
  * A native activity with a text field for the keyboard: autocorrection, gestures, voice and
@@ -23,6 +34,8 @@ import android.view.inputmethod.InputMethodManager;
  * backspaces and text that make the same edit at its caret (grail_android.c).
  */
 public class GrailActivity extends NativeActivity {
+    private static final int PICK = 1;
+
     private Field field;
 
     private static native void edit(int backspaces, String text);
@@ -30,6 +43,8 @@ public class GrailActivity extends NativeActivity {
     private static native void key(int code);
 
     private static native void link();
+
+    private static native void picked(String path);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -50,6 +65,51 @@ public class GrailActivity extends NativeActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         link(); // it arrived while the app is open, which may change no focus
+    }
+
+    /** Called by native code: asks for a photo. The system's picker needs no permission. */
+    public void pick() {
+        runOnUiThread(() -> {
+            Intent ask = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES)
+                    : new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE);
+            try {
+                startActivityForResult(ask.setType("image/*"), PICK);
+            } catch (ActivityNotFoundException e) {
+                picked(null);
+            }
+        });
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != PICK) return;
+        Uri photo = result == RESULT_OK && data != null ? data.getData() : null;
+        if (photo == null) picked(null);
+        else new Thread(() -> picked(copy(photo))).start();
+    }
+
+    /** A PNG as it is; anything else upright, as the JPEG the daemon takes. */
+    private String copy(Uri photo) {
+        File file = new File(getCacheDir(), "picked");
+        try (OutputStream out = new FileOutputStream(file)) {
+            if ("image/png".equals(getContentResolver().getType(photo))) {
+                try (InputStream in = getContentResolver().openInputStream(photo)) {
+                    byte[] part = new byte[65536];
+                    for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
+                }
+            } else {
+                Bitmap image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), photo), (decoder, info, source) -> {
+                    decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                    int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                    if (side > 4096) decoder.setTargetSampleSize((side + 4095) / 4096);
+                });
+                if (!image.compress(Bitmap.CompressFormat.JPEG, 90, out)) return null;
+            }
+            return file.getPath();
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
     }
 
     /** Called by native code: shows or hides the keyboard. */

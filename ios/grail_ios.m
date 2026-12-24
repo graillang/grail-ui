@@ -2,6 +2,7 @@
  *
  * UIKit keeps the main thread; the application's app_main_v1 runs on its own. What it shares with
  * Android - events, gestures, waiting - is in phone/. */
+#import <PhotosUI/PhotosUI.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
 
@@ -195,7 +196,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
 }
 @end
 
-@interface GrailController : UIViewController
+@interface GrailController : UIViewController <PHPickerViewControllerDelegate>
 @end
 
 @implementation GrailController
@@ -210,10 +211,58 @@ void phone_pump(gui_wl *w, int timeout_ms)
     [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(keyboardMoved:)
                                                name:UIKeyboardWillChangeFrameNotification object:nil];
 }
+
+/* The system's picker runs apart from the app and needs no permission. */
+- (void)pick
+{
+    PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
+    PHPickerViewController *picker;
+    config.filter = PHPickerFilter.imagesFilter;
+    picker = [[PHPickerViewController alloc] initWithConfiguration:config];
+    picker.modalPresentationStyle = UIModalPresentationFullScreen; /* a sheet's swipe reports nothing */
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
+{
+    NSItemProvider *item = results.firstObject.itemProvider;
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    if (![item canLoadObjectOfClass:UIImage.class]) {
+        phone_picked(&phone_window, NULL);
+        return;
+    }
+    [item loadObjectOfClass:UIImage.class completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
+        UIImage *image = object;
+        NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"picked"];
+        CGFloat side = MAX(image.size.width, image.size.height) * image.scale, scale = MIN(1, 4096 / MAX(side, 1));
+        CGSize size = CGSizeMake(image.size.width * image.scale * scale, image.size.height * image.scale * scale);
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        NSData *jpeg = nil;
+        (void)error;
+        format.scale = 1;
+        format.opaque = YES;
+        if (image) /* drawn upright, whatever its metadata says */
+            jpeg = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format]
+                JPEGDataWithCompressionQuality:0.9 actions:^(UIGraphicsImageRendererContext *context) {
+                    [UIColor.whiteColor setFill];
+                    [context fillRect:(CGRect){ CGPointZero, size }];
+                    [image drawInRect:(CGRect){ CGPointZero, size }];
+                }];
+        phone_picked(&phone_window, [jpeg writeToFile:file atomically:YES] ? file.fileSystemRepresentation : NULL);
+    }];
+}
+
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
 @end
 
 static GrailView *view_of(void) { return (__bridge GrailView *)phone_window.platform; }
+
+void phone_pick(gui_wl *w)
+{
+    (void)w;
+    dispatch_async(dispatch_get_main_queue(), ^{ [(GrailController *)view_of().window.rootViewController pick]; });
+}
 
 static void *run_app(void *arg)
 {

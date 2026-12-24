@@ -43,7 +43,7 @@
          return GR_ERROR_INVALID_ARGUMENT;
 --- a/src/grail_vk_common.c
 +++ b/src/grail_vk_common.c
-@@ -4,18 +4,40 @@
+@@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
  
@@ -56,11 +56,26 @@
 +
  #if defined(GRAIL_HAVE_VULKAN)
  
++#if defined(__APPLE__)
++#  include <TargetConditionals.h>
++#endif
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++/* MoltenVK is linked into an iOS app. */
++VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const char *name);
++#endif
++
  gr_result gr_vk_loader_open(gr_vk_loader *loader)
  {
 -#if defined(__APPLE__)
 -    /* MoltenVK behind the Vulkan loader: $VULKAN_SDK (the LunarG SDK), dyld's default search
 -     * (Homebrew on Intel), and Homebrew on Apple silicon, whose prefix dyld does not search. */
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++    if (!loader)
++        return GR_ERROR_INVALID_ARGUMENT;
++    memset(loader, 0, sizeof(*loader));
++    loader->gipa = vkGetInstanceProcAddr;
++    return GR_OK;
++#else
 +#if defined(_WIN32)
 +    static const char *kCandidates[] = { "vulkan-1.dll", NULL };
 +#elif defined(__APPLE__)
@@ -90,7 +105,7 @@
  #else
      static const char *kCandidates[] = { "libvulkan.so.1", "libvulkan.so", NULL };
  #endif
-@@ -31,29 +53,53 @@
+@@ -31,30 +68,55 @@
          return GR_ERROR_UNSUPPORTED;
      }
      for (i = 0; kCandidates[i]; ++i) {
@@ -158,8 +173,10 @@
 -    snprintf(loader->path, sizeof(loader->path), "%s", "no libvulkan.so.1");
 +    snprintf(loader->path, sizeof(loader->path), "%s", "no vulkan loader");
      return GR_ERROR_UNSUPPORTED;
++#endif
  }
  
+ void gr_vk_loader_close(gr_vk_loader *loader)
 --- a/src/grail_vk_common.h
 +++ b/src/grail_vk_common.h
 @@ -13,8 +13,10 @@
@@ -254,7 +271,7 @@
      dev->physical = devices[chosen];
      get_properties(dev->physical, &properties);
      dev->required_missing = gr_vk_evaluate_required(&dev->loader, dev->instance, dev->physical, &properties);
-+    if (desc->flags & GR_DEVICE_SURFACE_ANDROID) {
++    if (desc->flags & (GR_DEVICE_SURFACE_ANDROID | GR_DEVICE_SURFACE_METAL)) {
 +        /* Mobile GPUs often lack 16- and 64-bit shader integers. A pipeline that uses them still
 +         * fails to build; the UI's shaders do not. */
 +        dev->required_missing &= ~(uint32_t)(GR_VK_REQ_SHADER_INT16 | GR_VK_REQ_SHADER_INT64);

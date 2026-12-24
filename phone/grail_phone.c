@@ -212,10 +212,48 @@ void gui_wl_set_title(gui_wl *w, const char *title) { (void)w; (void)title; }
 void gui_wl_set_transparent(gui_wl *w, int transparent) { (void)w; (void)transparent; }
 void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape) { (void)w; (void)shape; }
 
-/* Not offered yet: the callers treat these as no image and no picker. */
+/* Not offered: a paste is text. */
 int gui_wl_clipboard_has_image(const gui_wl *w) { (void)w; return 0; }
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out, size_t cap, int *jpeg) { (void)w; (void)out; (void)cap; (void)jpeg; return 0; }
-int gui_wl_open_file_dialog(gui_wl *w) { (void)w; return -1; }
-int gui_wl_poll_file_dialog(gui_wl *w, char *out, size_t cap) { (void)w; (void)out; (void)cap; return 1; }
+
+/* The system's photo picker. `picked` is 0 while it is open, 1 without a photo, or length + 1. */
+static char picked_path[1024];
+static int picked = 1;
+
+int gui_wl_open_file_dialog(gui_wl *w)
+{
+    pthread_mutex_lock(&queue_lock);
+    picked = 0;
+    pthread_mutex_unlock(&queue_lock);
+    phone_pick(w);
+    return 0;
+}
+
+int gui_wl_poll_file_dialog(gui_wl *w, char *out, size_t cap)
+{
+    int state;
+    (void)w;
+    pthread_mutex_lock(&queue_lock);
+    state = picked;
+    if (state > 1 && (size_t)state <= cap) memcpy(out, picked_path, (size_t)state);
+    else if (state > 1) state = 1;
+    pthread_mutex_unlock(&queue_lock);
+    return state;
+}
+
+void phone_picked(gui_wl *w, const char *path)
+{
+    size_t n = path ? strlen(path) : 0;
+    pthread_mutex_lock(&queue_lock);
+    if (n && n < sizeof(picked_path)) {
+        memcpy(picked_path, path, n + 1);
+        picked = (int)n + 1;
+    } else {
+        picked = 1;
+    }
+    pthread_mutex_unlock(&queue_lock);
+    phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL); /* so the UI looks */
+}
+
 uint64_t gui_wl_exe_stamp(void) { return 0; }
 void gui_wl_reexec(const char *path) { (void)path; }
