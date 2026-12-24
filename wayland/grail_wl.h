@@ -119,8 +119,6 @@ float gui_wl_origin_y(const gui_wl *w);
 uint32_t gui_wl_generation(const gui_wl *w);
 /* 1 once after the app returns from the background, when its connections are likely dead. */
 int gui_wl_take_resumed(gui_wl *w);
-/* Keeps typing queued, other events passing it, while the UI cannot take any. */
-void gui_wl_hold_typing(gui_wl *w, int hold);
 /* A link the system opened the app with, once; the length, or 0. */
 size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap);
 int gui_wl_open_url(gui_wl *w, const char *url);

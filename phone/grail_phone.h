@@ -18,7 +18,7 @@ struct gui_wl {
     float scale;
     float inset[4];             /* left, top, right, bottom the system covers, in pixels */
     uint32_t generation;        /* counts surfaces */
-    int focused, closed, resumed, text_input, held;
+    int focused, closed, resumed, text_input;
     /* The gesture. */
     float x, y, down_x, down_y; /* logical */
     int pressed, scrolling;

@@ -40,24 +40,14 @@ void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float 
     phone_wake(w);
 }
 
-/* Text, and the keys a text field's edits are made of. */
-static int typing(const gui_wl_event *e)
-{
-    return e->kind == GUI_WL_TEXT || (e->kind == GUI_WL_KEY && (e->code == 40 || e->code == 42));
-}
-
-/* The next event, or the next one that is not typing while that is held. */
 static int take(gui_wl *w, gui_wl_event *out, int remove)
 {
-    uint32_t at = 0;
     int had;
     pthread_mutex_lock(&queue_lock);
-    while (w->held && at < w->count && typing(&w->queue[(w->head + at) % PHONE_QUEUE])) ++at;
-    had = at < w->count;
+    had = w->count > 0;
     if (had) {
-        *out = w->queue[(w->head + at) % PHONE_QUEUE];
+        *out = w->queue[w->head];
         if (remove) {
-            for (; at > 0; --at) w->queue[(w->head + at) % PHONE_QUEUE] = w->queue[(w->head + at - 1) % PHONE_QUEUE];
             w->head = (w->head + 1u) % PHONE_QUEUE;
             --w->count;
         }
@@ -65,8 +55,6 @@ static int take(gui_wl *w, gui_wl_event *out, int remove)
     pthread_mutex_unlock(&queue_lock);
     return had;
 }
-
-void gui_wl_hold_typing(gui_wl *w, int hold) { w->held = hold; }
 
 static void scroll(gui_wl *w, float dy, int stop)
 {
