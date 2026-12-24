@@ -35,6 +35,7 @@ struct gui_wl {
     float inset[4];             /* left, top, right, bottom, in pixels */
     uint32_t generation;        /* counts surfaces: see gui_wl_surface */
     int resumed;
+    uint64_t taken_ns;          /* when an event was last handed out */
 };
 
 extern int32_t app_main_v1(void);
@@ -315,8 +316,13 @@ static void fling(gui_wl *w)
     }
 }
 
+/* Android sends a key only once the last was taken and drops those it cannot deliver in time, so
+ * give the next one a moment to arrive before the caller spends a frame. */
 int gui_wl_peek_event(gui_wl *w, gui_wl_event *out)
 {
+    uint64_t now = gui_wl_ticks_ns(), end = now + 8000000ull;
+    if (now - w->taken_ns < 50000000ull)
+        for (; !w->count && now < end; now = gui_wl_ticks_ns()) pump(w, 2);
     if (!w->count) return 0;
     *out = w->queue[w->head];
     return 1;
@@ -336,7 +342,9 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         uint64_t now;
         int left;
         if (!w->pressed) fling(w);
-        if (gui_wl_peek_event(w, out)) {
+        if (w->count) {
+            *out = w->queue[w->head];
+            w->taken_ns = gui_wl_ticks_ns();
             w->head = (w->head + 1u) % QUEUE;
             --w->count;
             if (out->kind == GUI_WL_TEXT) memcpy(w->last_text, out->text, sizeof(w->last_text));
