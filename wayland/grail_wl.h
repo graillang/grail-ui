@@ -110,9 +110,18 @@ int gui_wl_poll_file_dialog(gui_wl *w, char *out_path, size_t cap);
 
 uint64_t gui_wl_ticks_ns(void);
 
-#if defined(__ANDROID__)
-/* Logical space system bars and the on-screen keyboard cover: left, top, right, bottom. */
-void gui_wl_insets(gui_wl *w, float out[4]);
+#if defined(__ANDROID__) || defined(GRAIL_IOS)
+/* A phone's logical size and pointer coordinates cover only what system bars and the on-screen
+ * keyboard leave free; its corner is this many pixels into the surface (gui_vk_set_origin). */
+float gui_wl_origin_x(const gui_wl *w);
+float gui_wl_origin_y(const gui_wl *w);
+/* Counts surfaces: a renderer made for an earlier one must be replaced. */
+uint32_t gui_wl_generation(const gui_wl *w);
+/* 1 once after the app returns from the background, when its connections are likely dead. */
+int gui_wl_take_resumed(gui_wl *w);
+/* A link the system opened the app with, once; the length, or 0. */
+size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap);
+int gui_wl_open_url(gui_wl *w, const char *url);
 #endif
 
 #if defined(_WIN32)

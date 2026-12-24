@@ -61,6 +61,10 @@ void gui_vk_atlas_clear(gui_vk *r);
 /* Begin recording a frame (premultiplied or straight clear color in [0,1]). */
 void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, float clear_a);
 
+/* Pixels added to every following push, clips included (not to damage): the corner of the part of
+ * the window the UI may use. */
+void gui_vk_set_origin(gui_vk *r, float x, float y);
+
 /* Push an analytical SDF squircle/rounded rect.
  * layer: 0 = base scene (behind Liquid Glass), 1 = overlay (above Liquid Glass). */
 typedef struct gui_vk_rect_desc {

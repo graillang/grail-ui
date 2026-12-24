@@ -14,7 +14,7 @@ pub enum Role {
     Status
 }
 
-@if target.os == .linux {
+@if (target.os == .linux) && (target.env == .host) {
 
 // Linux x86_64. AccessKit C 0.24.0; load only an explicitly trusted build.
 extern "C" lib "c" fn dlopen(path: CStr, flags: i32) -> u64;
@@ -408,7 +408,7 @@ impl Bridge {
 
 }
 
-@if target.os != .linux {
+@if (target.os != .linux) || (target.env != .host) {
 pub struct Bridge {
     _unused: u8 = 0
 }

@@ -67,6 +67,7 @@ typedef struct atlas_page {
 } atlas_page;
 
 struct gui_vk {
+    float ox, oy;            /* gui_vk_set_origin */
     gr_handle device;
     gr_handle queue;
     gr_handle swapchain;
@@ -768,12 +769,18 @@ static gpu_prim *alloc_prim(gui_vk *r, int layer)
     }
 }
 
+void gui_vk_set_origin(gui_vk *r, float x, float y)
+{
+    r->ox = x;
+    r->oy = y;
+}
+
 void gui_vk_push_rect(gui_vk *r, int layer, const gui_vk_rect_desc *d)
 {
     gpu_prim *p = alloc_prim(r, layer);
     if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
-    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
-    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
+    p->rect[0] = r->ox + d->x; p->rect[1] = r->oy + d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = r->ox + d->cx; p->clip[1] = r->oy + d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
     rgb_to_f(d->top_rgb, p->top_col); p->top_col[3] = d->top_a;
     rgb_to_f(d->bot_rgb, p->bot_col); p->bot_col[3] = d->bot_a;
@@ -794,8 +801,8 @@ void gui_vk_push_glow(gui_vk *r,
     if (!r || intensity <= 0.001f || w <= 0.0f || h <= 0.0f) return;
     p = alloc_prim(r, 0);
     if (!p) return;
-    p->rect[0] = x; p->rect[1] = y; p->rect[2] = w; p->rect[3] = h;
-    p->clip[0] = x; p->clip[1] = y; p->clip[2] = w; p->clip[3] = h;
+    p->rect[0] = r->ox + x; p->rect[1] = r->oy + y; p->rect[2] = w; p->rect[3] = h;
+    p->clip[0] = r->ox + x; p->clip[1] = r->oy + y; p->clip[2] = w; p->clip[3] = h;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
     rgb_to_f(primary_rgb, p->top_col); p->top_col[3] = 1.0f;
     rgb_to_f(secondary_rgb, p->bot_col); p->bot_col[3] = 1.0f;
@@ -817,9 +824,9 @@ void gui_vk_push_spinner(gui_vk *r, int layer, const gui_vk_spinner_desc *d)
     if (!p) return;
     pad = d->stroke_px + 2.0f;
     half = d->radius + pad;
-    p->rect[0] = d->cx - half; p->rect[1] = d->cy - half;
+    p->rect[0] = r->ox + d->cx - half; p->rect[1] = r->oy + d->cy - half;
     p->rect[2] = half * 2.0f; p->rect[3] = half * 2.0f;
-    p->clip[0] = d->clip_x; p->clip[1] = d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
+    p->clip[0] = r->ox + d->clip_x; p->clip[1] = r->oy + d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
     rgb_to_f(d->rgb, p->top_col); p->top_col[3] = d->alpha;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
@@ -842,9 +849,9 @@ void gui_vk_push_icon(gui_vk *r, int layer, const gui_vk_icon_desc *d)
     p = alloc_prim(r, layer);
     if (!p) return;
     half = d->radius + d->stroke_px + 3.0f;
-    p->rect[0] = d->cx - half; p->rect[1] = d->cy - half;
+    p->rect[0] = r->ox + d->cx - half; p->rect[1] = r->oy + d->cy - half;
     p->rect[2] = half * 2.0f; p->rect[3] = half * 2.0f;
-    p->clip[0] = d->clip_x; p->clip[1] = d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
+    p->clip[0] = r->ox + d->clip_x; p->clip[1] = r->oy + d->clip_y; p->clip[2] = d->clip_w; p->clip[3] = d->clip_h;
     p->uv[0] = 0.0f; p->uv[1] = 0.0f; p->uv[2] = 1.0f; p->uv[3] = 1.0f;
     rgb_to_f(d->rgb, p->top_col); p->top_col[3] = d->alpha;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
@@ -865,8 +872,8 @@ void gui_vk_push_glyph(gui_vk *r, int layer, const gui_vk_glyph_desc *d)
     if (!r || d->tex_id == 0 || d->tex_id >= GUI_MAX_TEX || !r->textures[d->tex_id].live) return;
     p = alloc_prim(r, layer);
     if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
-    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
-    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
+    p->rect[0] = r->ox + d->x; p->rect[1] = r->oy + d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = r->ox + d->cx; p->clip[1] = r->oy + d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
     p->uv[0] = d->u0; p->uv[1] = d->v0; p->uv[2] = d->u1; p->uv[3] = d->v1;
     rgb_to_f(d->tint_rgb, p->top_col); p->top_col[3] = d->tint_a;
     p->bot_col[0] = p->bot_col[1] = p->bot_col[2] = p->bot_col[3] = 0.0f;
@@ -885,13 +892,13 @@ void gui_vk_push_glyph_sweep(gui_vk *r, int layer, const gui_vk_glyph_sweep_desc
     if (!r || d->tex_id == 0 || d->tex_id >= GUI_MAX_TEX || !r->textures[d->tex_id].live) return;
     p = alloc_prim(r, layer);
     if (!p || d->w <= 0.0f || d->h <= 0.0f) return;
-    p->rect[0] = d->x; p->rect[1] = d->y; p->rect[2] = d->w; p->rect[3] = d->h;
-    p->clip[0] = d->cx; p->clip[1] = d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
+    p->rect[0] = r->ox + d->x; p->rect[1] = r->oy + d->y; p->rect[2] = d->w; p->rect[3] = d->h;
+    p->clip[0] = r->ox + d->cx; p->clip[1] = r->oy + d->cy; p->clip[2] = d->cw; p->clip[3] = d->ch;
     p->uv[0] = d->u0; p->uv[1] = d->v0; p->uv[2] = d->u1; p->uv[3] = d->v1;
     rgb_to_f(d->tint_rgb, p->top_col); p->top_col[3] = d->tint_a;
     rgb_to_f(d->mid_rgb, p->bot_col);  p->bot_col[3] = 1.0f;
     rgb_to_f(d->peak_rgb, p->brd_col); p->brd_col[3] = 1.0f;
-    p->params[0] = d->sweep_center_x;
+    p->params[0] = r->ox + d->sweep_center_x;
     p->params[1] = d->sweep_half_px;
     p->params[2] = (float)d->sweep_mode;
     p->params[3] = 1.0f; /* glyph */
@@ -906,8 +913,8 @@ void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
     gpu_glass *dst;
     if (!r || !g || r->glass_count >= GUI_MAX_GLASS || g->w <= 0.0f || g->h <= 0.0f) return;
     dst = &r->glass_ptr[r->glass_count++];
-    dst->rect[0] = g->x; dst->rect[1] = g->y; dst->rect[2] = g->w; dst->rect[3] = g->h;
-    dst->clip[0] = g->cx; dst->clip[1] = g->cy; dst->clip[2] = g->cw; dst->clip[3] = g->ch;
+    dst->rect[0] = r->ox + g->x; dst->rect[1] = r->oy + g->y; dst->rect[2] = g->w; dst->rect[3] = g->h;
+    dst->clip[0] = r->ox + g->cx; dst->clip[1] = r->oy + g->cy; dst->clip[2] = g->cw; dst->clip[3] = g->ch;
     rgb_to_f(g->tint_rgb, dst->tint);
     dst->tint[3] = g->tint_alpha;
     dst->optics[0] = g->radius;
@@ -922,8 +929,8 @@ void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
     dst->shadow[1] = g->shadow_alpha;
     dst->shadow[2] = g->opacity;
     dst->shadow[3] = g->ior;
-    dst->light[0] = g->light_x;
-    dst->light[1] = g->light_y;
+    dst->light[0] = r->ox + g->light_x;
+    dst->light[1] = r->oy + g->light_y;
     dst->light[2] = g->light_strength;
     dst->light[3] = 0.0f;
 }
