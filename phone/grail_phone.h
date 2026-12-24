@@ -10,7 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PHONE_QUEUE 128u
+#define PHONE_QUEUE 1024u
 
 struct gui_wl {
     void *platform;
@@ -18,7 +18,7 @@ struct gui_wl {
     float scale;
     float inset[4];             /* left, top, right, bottom the system covers, in pixels */
     uint32_t generation;        /* counts surfaces */
-    int focused, closed, resumed, text_input;
+    int focused, closed, resumed, text_input, held;
     /* The gesture. */
     float x, y, down_x, down_y; /* logical */
     int pressed, scrolling;

@@ -1,3 +1,35 @@
+--- a/include/grail/grail_bindless.h
++++ b/include/grail/grail_bindless.h
+@@ -49,6 +49,9 @@
+ #ifndef GRAIL_BINDLESS_H
+ #define GRAIL_BINDLESS_H
+ 
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ #include "grail_abi.h"
+ #include "grail_rhi.h"
+ 
+@@ -81,10 +84,19 @@
+  * through gr_device_caps.max_descriptor_array_length; it must report at least
+  * GR_BINDLESS_MIN_* for a bindless device. */
+ enum {
++#if defined(__APPLE__) && TARGET_OS_SIMULATOR
++    /* The simulator's GPU is an Apple 2: no argument buffers, so the table is Metal's own binding
++     * slots, 31 textures, 16 samplers and 31 buffers a stage. Enough to try an interface. */
++    GR_BINDLESS_CAP_SAMPLED_IMAGES = 28,
++    GR_BINDLESS_CAP_STORAGE_IMAGES = 2,
++    GR_BINDLESS_CAP_SAMPLERS = 16,
++    GR_BINDLESS_CAP_STORAGE_BUFFERS = 16,
++#else
+     GR_BINDLESS_CAP_SAMPLED_IMAGES = 65536,
+     GR_BINDLESS_CAP_STORAGE_IMAGES = 16384,
+     GR_BINDLESS_CAP_SAMPLERS = 256,
+     GR_BINDLESS_CAP_STORAGE_BUFFERS = 65536,
++#endif
+     GR_BINDLESS_CAP_ACCELERATION_STRUCTURES = 1024,
+ 
+     GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
 --- a/include/grail/grail_rhi.h
 +++ b/include/grail/grail_rhi.h
 @@ -50,7 +50,10 @@
@@ -267,7 +299,7 @@
          }
          if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
                                    extension_count, &dev->instance, &api) != GR_OK) {
-@@ -904,6 +944,11 @@
+@@ -904,10 +944,22 @@
      dev->physical = devices[chosen];
      get_properties(dev->physical, &properties);
      dev->required_missing = gr_vk_evaluate_required(&dev->loader, dev->instance, dev->physical, &properties);
@@ -275,24 +307,46 @@
 +        /* Mobile GPUs often lack 16- and 64-bit shader integers. A pipeline that uses them still
 +         * fails to build; the UI's shaders do not. */
 +        dev->required_missing &= ~(uint32_t)(GR_VK_REQ_SHADER_INT16 | GR_VK_REQ_SHADER_INT64);
++#if defined(__APPLE__) && TARGET_OS_SIMULATOR
++        dev->required_missing &= ~(uint32_t)(GR_VK_REQ_BUFFER_DEVICE_ADDRESS | GR_VK_REQ_DESCRIPTOR_INDEXING |
++                                             GR_VK_REQ_NON_UNIFORM_INDEXING);
++#endif
 +    }
      if (dev->required_missing != 0) {
          /* A device that cannot satisfy the contract is refused, not run with a fallback: the
           * bindless table and the command model have no smaller form. */
-@@ -986,9 +1031,9 @@
+-        vk_log(desc, "the physical device is missing a required Vulkan feature");
++        char text[96];
++        snprintf(text, sizeof(text), "the physical device is missing required Vulkan features (GR_VK_REQ mask 0x%x)",
++                 dev->required_missing);
++        vk_log(desc, text);
+         dev->destroy_instance(dev->instance, NULL);
+         gr_vk_loader_close(&dev->loader);
+         free(dev);
+@@ -980,16 +1032,16 @@
+     enable_features.features.samplerAnisotropy = features.features.samplerAnisotropy;
+     enable_features.features.shaderInt16 = features.features.shaderInt16;
+     enable_features.features.shaderInt64 = features.features.shaderInt64;
+-    enable12.descriptorIndexing = VK_TRUE;
++    enable12.descriptorIndexing = f12.descriptorIndexing; /* the required features were evaluated above */
+     enable12.runtimeDescriptorArray = VK_TRUE;
+     enable12.descriptorBindingSampledImageUpdateAfterBind = VK_TRUE;
      enable12.descriptorBindingPartiallyBound = VK_TRUE;
      enable12.descriptorBindingVariableDescriptorCount = VK_TRUE;
-     enable12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+-    enable12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
 -    enable12.shaderStorageImageArrayNonUniformIndexing = VK_TRUE;
 -    enable12.descriptorBindingStorageBufferUpdateAfterBind = VK_TRUE;
 -    enable12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
+-    enable12.bufferDeviceAddress = VK_TRUE;
++    enable12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
 +    enable12.shaderStorageImageArrayNonUniformIndexing = f12.shaderStorageImageArrayNonUniformIndexing;
 +    enable12.descriptorBindingStorageBufferUpdateAfterBind = f12.descriptorBindingStorageBufferUpdateAfterBind;
 +    enable12.descriptorBindingStorageImageUpdateAfterBind = f12.descriptorBindingStorageImageUpdateAfterBind;
-     enable12.bufferDeviceAddress = VK_TRUE;
++    enable12.bufferDeviceAddress = f12.bufferDeviceAddress;
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
-@@ -1029,7 +1074,9 @@
+     /* The MIN/MAX_REDUCE fixed samplers (HZB builds) need min/max filtering. */
+@@ -1029,7 +1081,9 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
@@ -303,7 +357,7 @@
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -3146,7 +3193,8 @@
+@@ -3146,7 +3200,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -313,7 +367,7 @@
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,7 +3236,8 @@
+@@ -3188,7 +3243,8 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -323,7 +377,7 @@
      info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
      info.preTransform = caps.currentTransform;
      {
-@@ -3345,27 +3394,25 @@
+@@ -3345,27 +3401,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -361,7 +415,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3425,66 @@
+@@ -3378,11 +3432,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  

@@ -441,6 +441,9 @@ int main(int argc, char **argv)
         for (NSString *name in @[ @"HOME", @"XDG_CONFIG_HOME", @"XDG_DATA_HOME", @"XDG_RUNTIME_DIR" ])
             setenv(name.UTF8String, data.fileSystemRepresentation, 1);
         setenv("GRAIL_APP_RESOURCES", app.fileSystemRepresentation, 1);
+#if TARGET_OS_SIMULATOR
+        setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 0); /* its GPU process dies on them */
+#endif
         phone_window.scale = 1.0f;
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(GrailApp.class));
     }
