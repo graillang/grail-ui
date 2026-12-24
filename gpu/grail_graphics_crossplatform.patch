@@ -1,39 +1,43 @@
 --- a/include/grail/grail_rhi.h
 +++ b/include/grail/grail_rhi.h
-@@ -50,7 +50,9 @@
+@@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
      GR_DEVICE_CAPTURE = 1u << 5,      /* enable RenderDoc/PIX/RGP-friendly markers */
 -    GR_DEVICE_SURFACE_WAYLAND = 1u << 6 /* enable native Wayland surface + swapchain extensions */
 +    GR_DEVICE_SURFACE_WAYLAND = 1u << 6, /* enable native Wayland surface + swapchain extensions */
 +    GR_DEVICE_SURFACE_WIN32   = 1u << 7, /* enable native Win32 surface + swapchain extensions */
-+    GR_DEVICE_SURFACE_METAL   = 1u << 8  /* enable native Metal (MoltenVK) surface + swapchain extensions */
++    GR_DEVICE_SURFACE_METAL   = 1u << 8, /* enable native Metal (MoltenVK) surface + swapchain extensions */
++    GR_DEVICE_SURFACE_ANDROID = 1u << 9  /* enable native Android surface + swapchain extensions */
  } gr_device_flags;
  
  typedef struct gr_device_desc {
-@@ -656,7 +658,9 @@
+@@ -656,7 +659,10 @@
  
  typedef enum gr_native_surface_kind {
      GR_NATIVE_SURFACE_NONE = 0,
 -    GR_NATIVE_SURFACE_WAYLAND = 1 /* display = wl_display*, surface = wl_surface* */
 +    GR_NATIVE_SURFACE_WAYLAND = 1, /* display = wl_display*, surface = wl_surface* */
 +    GR_NATIVE_SURFACE_WIN32   = 2, /* display = HINSTANCE, surface = HWND */
-+    GR_NATIVE_SURFACE_METAL   = 3  /* display = optional, surface = CAMetalLayer* */
++    GR_NATIVE_SURFACE_METAL   = 3, /* display = optional, surface = CAMetalLayer* */
++    GR_NATIVE_SURFACE_ANDROID = 4  /* display = optional, surface = ANativeWindow* */
  } gr_native_surface_kind;
  
  typedef struct gr_native_swapchain_desc {
 --- a/src/grail_null.c
 +++ b/src/grail_null.c
-@@ -2201,7 +2201,11 @@
+@@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
          return GR_ERROR_VERSION_MISMATCH;
 -    if (desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND || !desc->display || !desc->surface)
 +    if ((desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND &&
 +         desc->surface_kind != GR_NATIVE_SURFACE_WIN32 &&
-+         desc->surface_kind != GR_NATIVE_SURFACE_METAL) ||
++         desc->surface_kind != GR_NATIVE_SURFACE_METAL &&
++         desc->surface_kind != GR_NATIVE_SURFACE_ANDROID) ||
 +        !desc->surface ||
-+        (desc->surface_kind != GR_NATIVE_SURFACE_METAL && !desc->display))
++        (desc->surface_kind != GR_NATIVE_SURFACE_METAL &&
++         desc->surface_kind != GR_NATIVE_SURFACE_ANDROID && !desc->display))
          return GR_ERROR_INVALID_ARGUMENT;
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
@@ -182,7 +186,7 @@
  typedef struct gr_vk_wayland_surface_create_info {
      VkStructureType sType;
      const void *pNext;
-@@ -179,6 +179,25 @@
+@@ -179,6 +179,34 @@
  typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_wayland_surface)(
      VkInstance, const gr_vk_wayland_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
  
@@ -205,10 +209,19 @@
 +typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_metal_surface)(
 +    VkInstance, const gr_vk_metal_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
 +
++typedef struct gr_vk_android_surface_create_info {
++    VkStructureType sType;
++    const void *pNext;
++    VkFlags flags;
++    void *window;
++} gr_vk_android_surface_create_info;
++typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_android_surface)(
++    VkInstance, const gr_vk_android_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
++
  typedef struct gr_vk_buffer {
      gr_vk_dev *device;
      VkBuffer buffer;
-@@ -648,8 +667,11 @@
+@@ -648,8 +676,11 @@
          gr_sampler_desc fixed;
          VkSamplerReductionModeCreateInfo reduce;
          gr_fixed_sampler(i, &fixed);
@@ -221,7 +234,7 @@
          if (dev->create_sampler(dev->device, &sampler_info, NULL, &dev->samplers[i]) != VK_SUCCESS)
              return GR_ERROR_BACKEND;
      }
-@@ -821,6 +843,12 @@
+@@ -821,6 +852,15 @@
          } else if (desc->flags & GR_DEVICE_SURFACE_WAYLAND) {
              extensions[extension_count++] = "VK_KHR_surface";
              extensions[extension_count++] = "VK_KHR_wayland_surface";
@@ -231,10 +244,25 @@
 +        } else if (desc->flags & GR_DEVICE_SURFACE_METAL) {
 +            extensions[extension_count++] = "VK_KHR_surface";
 +            extensions[extension_count++] = "VK_EXT_metal_surface";
++        } else if (desc->flags & GR_DEVICE_SURFACE_ANDROID) {
++            extensions[extension_count++] = "VK_KHR_surface";
++            extensions[extension_count++] = "VK_KHR_android_surface";
          }
          if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
                                    extension_count, &dev->instance, &api) != GR_OK) {
-@@ -986,9 +1014,9 @@
+@@ -904,6 +944,11 @@
+     dev->physical = devices[chosen];
+     get_properties(dev->physical, &properties);
+     dev->required_missing = gr_vk_evaluate_required(&dev->loader, dev->instance, dev->physical, &properties);
++    if (desc->flags & GR_DEVICE_SURFACE_ANDROID) {
++        /* Mobile GPUs often lack 16- and 64-bit shader integers. A pipeline that uses them still
++         * fails to build; the UI's shaders do not. */
++        dev->required_missing &= ~(uint32_t)(GR_VK_REQ_SHADER_INT16 | GR_VK_REQ_SHADER_INT64);
++    }
+     if (dev->required_missing != 0) {
+         /* A device that cannot satisfy the contract is refused, not run with a fallback: the
+          * bindless table and the command model have no smaller form. */
+@@ -986,9 +1031,9 @@
      enable12.descriptorBindingPartiallyBound = VK_TRUE;
      enable12.descriptorBindingVariableDescriptorCount = VK_TRUE;
      enable12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -247,17 +275,18 @@
      enable12.bufferDeviceAddress = VK_TRUE;
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
-@@ -1029,7 +1057,8 @@
+@@ -1029,7 +1074,9 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
 -    if (!gr_handle_is_null(desc->window) || (desc->flags & GR_DEVICE_SURFACE_WAYLAND)) {
 +    if (!gr_handle_is_null(desc->window) ||
-+        (desc->flags & (GR_DEVICE_SURFACE_WAYLAND | GR_DEVICE_SURFACE_WIN32 | GR_DEVICE_SURFACE_METAL))) {
++        (desc->flags & (GR_DEVICE_SURFACE_WAYLAND | GR_DEVICE_SURFACE_WIN32 | GR_DEVICE_SURFACE_METAL |
++                        GR_DEVICE_SURFACE_ANDROID))) {
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -3146,7 +3175,8 @@
+@@ -3146,7 +3193,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -267,7 +296,7 @@
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,7 +3218,8 @@
+@@ -3188,7 +3236,8 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -277,7 +306,7 @@
      info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
      info.preTransform = caps.currentTransform;
      {
-@@ -3345,27 +3376,24 @@
+@@ -3345,27 +3394,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -300,7 +329,8 @@
 +        return GR_ERROR_INVALID_ARGUMENT;
 +    if (desc->surface_kind != GR_NATIVE_SURFACE_WAYLAND &&
 +        desc->surface_kind != GR_NATIVE_SURFACE_WIN32 &&
-+        desc->surface_kind != GR_NATIVE_SURFACE_METAL)
++        desc->surface_kind != GR_NATIVE_SURFACE_METAL &&
++        desc->surface_kind != GR_NATIVE_SURFACE_ANDROID)
          return GR_ERROR_INVALID_ARGUMENT;
 -
 -    {
@@ -314,7 +344,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3406,52 @@
+@@ -3378,11 +3425,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -367,6 +397,20 @@
 +        mtl_info.sType = (VkStructureType)1000217000; /* VK_STRUCTURE_TYPE_METAL_SURFACE_CREATE_INFO_EXT */
 +        mtl_info.pLayer = desc->surface;
 +        vr = create_mtl(dev->instance, &mtl_info, NULL, &swap->surface);
++    } else if (desc->surface_kind == GR_NATIVE_SURFACE_ANDROID) {
++        gr_pfn_vk_create_android_surface create_android = NULL;
++        gr_vk_android_surface_create_info android_info;
++        PFN_vkVoidFunction fn = dev->loader.gipa(dev->instance, "vkCreateAndroidSurfaceKHR");
++        if (fn && sizeof(fn) == sizeof(create_android))
++            memcpy(&create_android, &fn, sizeof(create_android));
++        if (!create_android) {
++            free(swap);
++            return GR_ERROR_UNSUPPORTED;
++        }
++        memset(&android_info, 0, sizeof(android_info));
++        android_info.sType = (VkStructureType)1000008000; /* VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR */
++        android_info.window = desc->surface;
++        vr = create_android(dev->instance, &android_info, NULL, &swap->surface);
 +    }
 +    if (vr != VK_SUCCESS) {
          free(swap);

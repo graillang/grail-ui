@@ -435,6 +435,8 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     dd.backend = GR_BACKEND_VULKAN;
 #if defined(_WIN32)
     dd.flags = GR_DEVICE_SURFACE_WIN32 | (low_power ? GR_DEVICE_LOW_POWER : 0u);
+#elif defined(__ANDROID__)
+    dd.flags = GR_DEVICE_SURFACE_ANDROID | (low_power ? GR_DEVICE_LOW_POWER : 0u);
 #elif defined(__APPLE__)
     dd.flags = GR_DEVICE_SURFACE_METAL | (low_power ? GR_DEVICE_LOW_POWER : 0u);
 #else
@@ -453,6 +455,8 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     sd.head.size = sizeof(sd);
 #if defined(_WIN32)
     sd.surface_kind = GR_NATIVE_SURFACE_WIN32;
+#elif defined(__ANDROID__)
+    sd.surface_kind = GR_NATIVE_SURFACE_ANDROID;
 #elif defined(__APPLE__)
     sd.surface_kind = GR_NATIVE_SURFACE_METAL;
 #else
@@ -464,7 +468,12 @@ gui_vk *gui_vk_create_wayland(void *wl_display, void *wl_surface,
     sd.width = r->width;
     sd.height = r->height;
     sd.image_count = 3;
+#if defined(__ANDROID__)
+    sd.format = GR_FORMAT_R8G8B8A8_UNORM; /* the only 8-bit layout every Android surface offers */
+    sd.alpha_mode = GR_ALPHA_INHERIT;     /* the window's own format decides */
+#else
     sd.format = GR_FORMAT_B8G8R8A8_UNORM;
+#endif
     sd.present_mode = GR_PRESENT_FIFO;
     sd.name = s_str("ui_swapchain");
     if (gr_swapchain_create_native(r->device, &sd, &r->swapchain) != GR_OK) {

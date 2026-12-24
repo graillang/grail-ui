@@ -153,6 +153,19 @@ The same approach works for the optional `access-v*` package. Check the
 grail add --git https://github.com/graillang/grail-ui.git --rev 433587eaa23446d50f0a078a58f3a953746cb1a4 grail-ui-access
 ```
 
+## Android (prototype)
+
+`android/build.sh OUT.apk [arm64-v8a|x86_64 ...]` packages `examples/mobile`, a phone-sized session
+list and conversation drawn with the desktop's renderer, materials, controls, scrolling and text.
+The script's header lists what it needs. Only the window layer (`android/grail_android.c`, the
+`wayland/grail_wl.h` functions) and the screen's layout are new.
+
+- A tap is a left click; a drag is finger scrolling. `gui_wl_insets` gives the space under system
+  bars and the keyboard. Destroy the renderer when `gui_wl_surface` changes or becomes null.
+- The device must offer Vulkan 1.3 with descriptor indexing, scalar block layout, buffer device
+  addresses, timeline semaphores, dynamic rendering and synchronization2. There is no fallback.
+- Missing: composing text (IME preedit), clipboard, file picking, accessibility, more than one touch.
+
 ## Display assumptions
 
 - Use the current render target's pixel dimensions. Recompute the layout scale

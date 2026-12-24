@@ -7,7 +7,7 @@ module ui_bidi;
 
     fn open_library() -> CPtr {
         // LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32.
-        unsafe { LoadLibraryExA("libfribidi-0.dll\0".cstr(), CPtr::null(), 0xa00) }
+        unsafe { LoadLibraryExA("libfribidi-0.dll".cstr(), CPtr::null(), 0xa00) }
     }
     fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { GetProcAddress(lib, name) } }
     fn close_library(lib: CPtr) { unsafe { FreeLibrary(lib); } }
@@ -19,7 +19,7 @@ module ui_bidi;
     extern "C" lib "c" fn dlclose(lib: CPtr) -> i32;
 
     fn open_library() -> CPtr {
-        unsafe { dlopen("libfribidi.0.dylib\0".cstr(), 2) }
+        unsafe { dlopen("libfribidi.0.dylib".cstr(), 2) }
     }
     fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { dlsym(lib, name) } }
     fn close_library(lib: CPtr) { unsafe { dlclose(lib); } }
@@ -31,7 +31,7 @@ module ui_bidi;
     extern "C" lib "dl" fn dlclose(lib: CPtr) -> i32;
 
     fn open_library() -> CPtr {
-        unsafe { dlopen("libfribidi.so.0\0".cstr(), 2) }
+        unsafe { dlopen("libfribidi.so.0".cstr(), 2) }
     }
     fn symbol(lib: CPtr, name: CStr) -> CMutPtr { unsafe { dlsym(lib, name) } }
     fn close_library(lib: CPtr) { unsafe { dlclose(lib); } }
@@ -98,10 +98,10 @@ pub fn resolve(text: &[u8], breaks: &[u64]) -> Paragraph? {
             return None;
         }
         defer close_library(lib);
-        t := symbol(lib, "fribidi_get_bidi_types\0".cstr());
-        b := symbol(lib, "fribidi_get_bracket_types\0".cstr());
-        p := symbol(lib, "fribidi_get_par_embedding_levels_ex\0".cstr());
-        r := symbol(lib, "fribidi_reorder_line\0".cstr());
+        t := symbol(lib, "fribidi_get_bidi_types".cstr());
+        b := symbol(lib, "fribidi_get_bracket_types".cstr());
+        p := symbol(lib, "fribidi_get_par_embedding_levels_ex".cstr());
+        r := symbol(lib, "fribidi_reorder_line".cstr());
         if t.is_null() || b.is_null() || p.is_null() || r.is_null() {
             return None;
         }

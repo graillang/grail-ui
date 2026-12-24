@@ -1,0 +1,322 @@
+module main;
+use fs;
+use ui_controls;
+use ui_geometry;
+use ui_glass;
+use ui_scroll;
+use ui_tokens;
+use ui_type;
+
+// A phone-sized session list and conversation on the desktop client's renderer, materials,
+// controls, scrolling and text. Only this file's layout is for a phone. The data is made up.
+
+$c struct WlEvent {
+    kind: u32, code: u32, mods: u32, flags: u32,
+    x: f32, y: f32, preedit_start: i32, preedit_end: i32,
+    timestamp: u64, text: [512]u8
+}
+$c struct VkRect {
+    x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, cw: f32, ch: f32,
+    radius: f32, squircle_n: f32, border_px: f32,
+    top_rgb: u32, top_a: f32, bot_rgb: u32, bot_a: f32, brd_rgb: u32, brd_a: f32
+}
+$c struct VkGlyph {
+    x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, cw: f32, ch: f32,
+    u0: f32, v0: f32, u1: f32, v1: f32, tex_id: u32, tint_rgb: u32, tint_a: f32, is_color: i32, nearest: i32
+}
+$c struct VkIcon {
+    kind: i32, cx: f32, cy: f32, radius: f32, stroke_px: f32,
+    clip_x: f32, clip_y: f32, clip_w: f32, clip_h: f32, rgb: u32, alpha: f32, extra: f32
+}
+$c struct VkGlass {
+    x: f32, y: f32, w: f32, h: f32, cx: f32, cy: f32, cw: f32, ch: f32,
+    radius: f32, squircle_n: f32, tint_rgb: u32, tint_alpha: f32, ior: f32, bevel_px: f32,
+    refraction_px: f32, dispersion: f32, vibrancy: f32, blur_mix: f32, rim_strength: f32,
+    shadow_px: f32, shadow_alpha: f32, opacity: f32, light_x: f32, light_y: f32, light_strength: f32
+}
+$c struct Insets { left: f32, top: f32, right: f32, bottom: f32 }
+
+extern "C" fn gui_wl_open(title: CStr, app_id: CStr, w: u32, h: u32, min_w: u32, min_h: u32, transparent: i32, bg: u32) -> u64;
+extern "C" fn gui_wl_display(w: u64) -> u64;
+extern "C" fn gui_wl_surface(w: u64) -> u64;
+extern "C" fn gui_wl_pixel_width(w: u64) -> u32;
+extern "C" fn gui_wl_pixel_height(w: u64) -> u32;
+extern "C" fn gui_wl_ticks_ns() -> u64;
+extern "C" fn gui_wl_scale(w: u64) -> f32;
+extern "C" fn gui_wl_insets(w: u64, out: &mut Insets);
+extern "C" fn gui_wl_set_text_input(w: u64, enabled: i32, x: i32, y: i32, width: i32, height: i32);
+extern "C" fn gui_wl_wait_event(w: u64, out: &mut WlEvent, timeout_ms: i32) -> i32;
+extern "C" fn gui_vk_create_wayland(display: u64, surface: u64, w: u32, h: u32, transparent: i32, low_power: i32, cache: CPtr) -> u64;
+extern "C" fn gui_vk_destroy(vk: u64);
+extern "C" fn gui_vk_resize(vk: u64, w: u32, h: u32) -> i32;
+extern "C" fn gui_vk_create_texture(vk: u64, w: u32, h: u32, rgba: CPtr) -> u32;
+extern "C" fn gui_vk_destroy_texture(vk: u64, id: u32);
+extern "C" fn gui_vk_begin_frame(vk: u64, r: f32, g: f32, b: f32, a: f32);
+extern "C" fn gui_vk_push_rect(vk: u64, layer: i32, d: &mut VkRect);
+extern "C" fn gui_vk_push_glyph(vk: u64, layer: i32, d: &mut VkGlyph);
+extern "C" fn gui_vk_push_icon(vk: u64, layer: i32, d: &mut VkIcon);
+extern "C" fn gui_vk_push_glass(vk: u64, d: &mut VkGlass);
+extern "C" fn gui_vk_end_frame(vk: u64) -> i32;
+
+const ACCENT: u64 = 0xe08a5a;
+const INK: u64 = 0xf0ecea;
+const DIM: u64 = 0x9d9692;
+const CARD: u64 = 0x211e20;
+
+struct Label { key: string, id: u32, w: i64, h: i64, left: i64, top: i64, advance: f64, used: u64 }
+
+struct Ui {
+    wl: u64, vk: u64, surface: u64, scale: f64, w: f64, h: f64,
+    font: []u8, labels: []Label, frame: u64
+}
+
+impl Ui {
+    fn rect(&self, layer: i32, x: f64, y: f64, w: f64, h: f64, radius: f64, top: u64, bottom: u64, alpha: f64, border: u64?) {
+        s := self.scale;
+        mut d := VkRect {
+            x: (x * s).f32(), y: (y * s).f32(), w: (w * s).f32(), h: (h * s).f32(),
+            cx: 0.0, cy: 0.0, cw: (self.w * s).f32(), ch: (self.h * s).f32(),
+            radius: (radius * s).f32(), squircle_n: if radius * 2.0 >= h { 2.0 } else { 4.0 }, border_px: if border.is_some() { 1.0 } else { 0.0 },
+            top_rgb: top.u32(), top_a: alpha.f32(), bot_rgb: bottom.u32(), bot_a: alpha.f32(),
+            brd_rgb: (border ?? 0).u32(), brd_a: if border.is_some() { 0.6 } else { 0.0 }
+        };
+        unsafe { gui_vk_push_rect(self.vk, layer, &mut d); }
+    }
+
+    fn glass(&self, x: f64, y: f64, w: f64, h: f64, radius: f64, m: ui_glass::Material) {
+        s := self.scale;
+        mut d := VkGlass {
+            x: (x * s).f32(), y: (y * s).f32(), w: (w * s).f32(), h: (h * s).f32(),
+            cx: 0.0, cy: 0.0, cw: (self.w * s).f32(), ch: (self.h * s).f32(),
+            radius: (radius * s).f32(), squircle_n: m.squircle_n.f32(),
+            tint_rgb: m.tint_rgb.u32(), tint_alpha: m.tint_alpha.f32(), ior: m.ior.f32(),
+            bevel_px: (m.bevel_px * s).f32(), refraction_px: (m.refraction_px * s).f32(),
+            dispersion: m.dispersion.f32(), vibrancy: m.vibrancy.f32(), blur_mix: m.blur_mix.f32(),
+            rim_strength: m.rim_strength.f32(), shadow_px: (m.shadow_px * s).f32(),
+            shadow_alpha: m.shadow_alpha.f32(), opacity: 1.0, light_x: 0.0, light_y: 0.0, light_strength: 0.0
+        };
+        unsafe { gui_vk_push_glass(self.vk, &mut d); }
+    }
+
+    // One line with its baseline at y; the width it took, in logical pixels.
+    fn text(&mut self, layer: i32, text: &str, x: f64, y: f64, size: f64, weight: f64, rgb: u64, max_w: f64) -> f64 {
+        if text.len() == 0 { return 0.0; }
+        s := self.scale;
+        key := f"{size}:{weight}:{text}";
+        mut at := self.labels.len();
+        for i in self.labels.len() {
+            if self.labels[i].key == key { at = i; }
+        }
+        if at == self.labels.len() {
+            run := ui_type::raster(&self.font, text.bytes(), ui_type::Style { px: size * s, weight: weight, tabular: false }) ?? return 0.0;
+            mut id: u32 = 0;
+            if run.w > 0 && run.h > 0 {
+                id = unsafe { gui_vk_create_texture(self.vk, run.w.u32(), run.h.u32(), run.rgba.cptr()) };
+            }
+            self.labels.push(Label { key: key, id: id, w: run.w, h: run.h, left: run.left, top: run.top, advance: run.advance, used: 0 });
+        }
+        self.labels[at].used = self.frame;
+        l := &self.labels[at];
+        if l.id != 0 {
+            mut d := VkGlyph {
+                x: ((x * s).round() + l.left.f64()).f32(), y: ((y * s).round() - l.top.f64()).f32(),
+                w: l.w.f32(), h: l.h.f32(),
+                cx: (x * s).f32(), cy: 0.0, cw: (max_w * s).f32(), ch: (self.h * s).f32(),
+                u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0, tex_id: l.id, tint_rgb: rgb.u32(), tint_a: 1.0,
+                is_color: 0, nearest: 1
+            };
+            unsafe { gui_vk_push_glyph(self.vk, layer, &mut d); }
+        }
+        l.advance / s
+    }
+
+    // Labels no recent frame drew give their textures back.
+    fn sweep(&mut self) {
+        mut i := 0;
+        while i < self.labels.len() {
+            if self.labels[i].used + 120 < self.frame {
+                unsafe { gui_vk_destroy_texture(self.vk, self.labels[i].id); }
+                _ := self.labels.remove(i);
+            } else { i += 1; }
+        }
+    }
+
+    // The renderer follows the surface, which Android takes away in the background.
+    fn ready(&mut self) -> bool {
+        surface := unsafe { gui_wl_surface(self.wl) };
+        if surface != self.surface {
+            if self.vk != 0 { unsafe { gui_vk_destroy(self.vk); } }
+            self.vk = 0;
+            self.labels = [];
+            self.surface = surface;
+        }
+        if surface == 0 { return false; }
+        pw := unsafe { gui_wl_pixel_width(self.wl) };
+        ph := unsafe { gui_wl_pixel_height(self.wl) };
+        self.scale = unsafe { gui_wl_scale(self.wl) }.f64();
+        w := pw.f64() / self.scale;
+        h := ph.f64() / self.scale;
+        if self.vk == 0 {
+            none := b"\0";
+            self.vk = unsafe { gui_vk_create_wayland(gui_wl_display(self.wl), surface, pw, ph, 0, 0, none.cptr()) };
+            if self.vk == 0 { return false; }
+        } else if w != self.w || h != self.h {
+            unsafe { gui_vk_resize(self.vk, pw, ph); }
+        }
+        self.w = w;
+        self.h = h;
+        true
+    }
+}
+
+fn rect_of(x: f64, y: f64, w: f64, h: f64) -> ui_geometry::Rect {
+    ui_geometry::Rect { x: x.i64(), y: y.i64(), w: w.i64(), h: h.i64() }
+}
+
+struct Session { title: string, place: string, running: bool }
+
+fn sessions() -> []Session {
+    names := ["Add Android and iOS targets", "Rate the language design", "Game engine pipelines", "Fix stuck new sessions",
+        "Hero model pass", "Terrain streaming", "Release notes", "Shader warm-up", "Session search", "Provider parity",
+        "Dictation latency", "Import old sessions", "Tighten the glass", "Remote reconnects"];
+    places := ["~/grail-mobile", "~/grail", "~/abundance", "~/agent"];
+    mut out := []Session();
+    for i in names.len() {
+        out.push(Session { title: names[i].to_string(), place: places[i % 4].to_string(), running: i < 3 });
+    }
+    out
+}
+
+pub extern "C" as "app_main_v1" fn app_main() -> i32 {
+    wl := unsafe { gui_wl_open("Borg".cstr(), "dev.borg".cstr(), 0, 0, 0, 0, 0, 0x110e10) };
+    if wl == 0 { return 1; }
+    font := fs::read(b"/system/fonts/Roboto-Regular.ttf") ?? return 2;
+    mut ui := Ui { wl: wl, vk: 0, surface: 0, scale: 1.0, w: 0.0, h: 0.0, font: font, labels: [], frame: 0 };
+    list := sessions();
+    mut open: u64? = None;
+    mut offset := 0.0;
+    mut draft := "".to_string();
+    mut sent := []string();
+    mut typing := false;
+    theme := ui_controls::Theme { field: CARD, hover: 0x2c282a, ink: INK, secondary: DIM, on_accent: 0x1a1210, focus: ACCENT };
+    mut e := WlEvent { kind: 0, code: 0, mods: 0, flags: 0, x: 0.0, y: 0.0, preedit_start: 0, preedit_end: 0, timestamp: 0, text: [0; 512] };
+    mut wait: i32 = 0;
+    mut settle := unsafe { gui_wl_ticks_ns() } + 500000000;
+    loop {
+        got := unsafe { gui_wl_wait_event(wl, &mut e, wait) };
+        if got < 0 || (got == 1 && e.kind == 1) { break; }
+        if !ui.ready() { wait = -1; continue; }
+        mut inset := Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 };
+        unsafe { gui_wl_insets(wl, &mut inset); }
+        top := inset.top.f64();
+        bottom := ui.h - inset.bottom.f64();
+        gap := ui_tokens::PAD_STANDARD.f64();
+        row := 72.0;
+        head := top + 60.0;
+        content := list.len().f64() * (row + 8.0) + gap;
+        composer := rect_of(gap, bottom - 60.0, ui.w - 2.0 * gap, 48.0);
+        send := rect_of(ui.w - gap - 46.0, bottom - 58.0, 44.0, 44.0);
+        back := rect_of(4.0, top + 6.0, 48.0, 48.0);
+
+        if got == 1 {
+            if e.kind == 9 && open.is_none() { offset += e.y.f64(); }
+            if e.kind == 8 && (e.flags & 1) == 1 {
+                x := e.x.i64();
+                y := e.y.i64();
+                if open.is_none() {
+                    if y.f64() > head {
+                        i := ((y.f64() - head + offset) / (row + 8.0)).i64();
+                        if i >= 0 && i.u64() < list.len() { open = Some(i.u64()); sent = []; }
+                    }
+                } else if ui_geometry::contains(back, x, y) {
+                    open = None;
+                    typing = false;
+                } else if ui_geometry::contains(send, x, y) && draft.len() != 0 {
+                    sent.push(draft.clone());
+                    draft = "".to_string();
+                } else { typing = ui_geometry::contains(composer, x, y); }
+            }
+            if e.kind == 5 && open.is_some() {
+                mut n := 0;
+                while n < 512 && e.text[n] != 0 { n += 1; }
+                draft.append(&e.text[0..n].to_text_lossy());
+            }
+            if e.kind == 4 && (e.flags & 1) == 1 {
+                if e.code == 41 {
+                    if typing { typing = false; } else if open.is_some() { open = None; } else { break; }
+                } else if e.code == 42 && draft.len() != 0 {
+                    keep := ui_type::edit_stop(draft.bytes(), draft.len() - 1);
+                    draft = draft.bytes()[0..keep.min(draft.len() - 1)].to_text_lossy();
+                } else if e.code == 40 && draft.len() != 0 {
+                    sent.push(draft.clone());
+                    draft = "".to_string();
+                }
+            }
+            unsafe { gui_wl_set_text_input(wl, if typing { 1 } else { 0 }, 0, 0, 0, 0); }
+            // Android delivers a key only once the last is taken and drops those that wait too long,
+            // so give the next event a moment to arrive before spending a frame.
+            settle = unsafe { gui_wl_ticks_ns() } + 500000000;
+            wait = 2;
+            continue;
+        }
+        view := ui_scroll::View { extent: content, visible: ui.h - head, offset: offset };
+        offset = ui_scroll::reveal(view, offset, offset);
+
+        ui.frame += 1;
+        unsafe { gui_vk_begin_frame(ui.vk, 0.066, 0.055, 0.061, 1.0); }
+        w := ui.w;
+        if Some(i) := open {
+            mut y := head + 16.0;
+            title := list[i].title.clone();
+            for line in ["You asked for this on your computer.", "This screen is drawn by the desktop", "client's renderer, text and controls."] {
+                _ := ui.text(0, line, gap, y + 16.0, 16.0, 400.0, INK, w - 2.0 * gap);
+                y += 24.0;
+            }
+            for m in &sent {
+                y += 12.0;
+                ui.rect(0, w * 0.2, y, w * 0.8 - gap, 44.0, 16.0, 0x3a2c26, 0x33261f, 1.0, None);
+                _ := ui.text(0, m, w * 0.2 + 14.0, y + 28.0, 16.0, 400.0, INK, w * 0.8 - gap - 28.0);
+                y += 44.0;
+            }
+            ui.glass(0.0 - 20.0, 0.0 - 20.0, w + 40.0, head + 16.0, 0.0, ui_glass::sheet());
+            _ := ui.text(1, "\u{2039}", 20.0, top + 40.0, 32.0, 400.0, ACCENT, 40.0);
+            _ := ui.text(1, &title, 52.0, top + 36.0, 18.0, 600.0, INK, w - 64.0);
+            ui.glass(composer.x.f64(), composer.y.f64(), composer.w.f64(), composer.h.f64(), 24.0, ui_glass::dock());
+            shown := if draft.len() == 0 && !typing { "Message Borg".to_string() } else { draft.clone() };
+            ink := if draft.len() == 0 { DIM } else { INK };
+            mut end := composer.x.f64() + 18.0;
+            end += ui.text(1, &shown, end, composer.y.f64() + 30.0, 16.0, 400.0, ink, composer.w.f64() - 76.0);
+            if typing { ui.rect(1, end + 1.0, composer.y.f64() + 14.0, 2.0, 20.0, 1.0, ACCENT, ACCENT, 1.0, None); }
+            face := ui_controls::resolve(ui_controls::Control { bounds: send, role: ui_controls::Role::Action,
+                state: ui_controls::State { disabled: draft.len() == 0 } }, theme, ACCENT, 2, 2);
+            ui.rect(1, face.box.x.f64(), face.box.y.f64(), face.box.w.f64(), face.box.h.f64(), face.box.h.f64() / 2.0, face.top, face.bottom, 1.0, face.ring);
+            s := ui.scale;
+            mut icon := VkIcon { kind: 4, cx: ((send.x.f64() + 22.0) * s).f32(), cy: ((send.y.f64() + 22.0) * s).f32(),
+                radius: (9.0 * s).f32(), stroke_px: (ui_tokens::ICON_STROKE_MD * s).f32(), clip_x: 0.0, clip_y: 0.0,
+                clip_w: (w * s).f32(), clip_h: (ui.h * s).f32(), rgb: face.ink.u32(), alpha: 1.0, extra: 0.0 };
+            unsafe { gui_vk_push_icon(ui.vk, 1, &mut icon); }
+        } else {
+            for i in list.len() {
+                y := head + 4.0 + i.f64() * (row + 8.0) - offset;
+                if y > ui.h || y + row < 0.0 { continue; }
+                face := ui_controls::resolve(ui_controls::Control { bounds: rect_of(gap, y, w - 2.0 * gap, row), role: ui_controls::Role::Button,
+                    state: ui_controls::State {} }, theme, ACCENT, 0, 0);
+                ui.rect(0, gap, y, w - 2.0 * gap, row, 16.0, face.top, face.bottom, 1.0, Some(0x342f31));
+                _ := ui.text(0, &list[i].title, gap + 16.0, y + 31.0, 17.0, 600.0, face.ink, w - 2.0 * gap - 48.0);
+                _ := ui.text(0, &list[i].place, gap + 16.0, y + 54.0, 14.0, 400.0, DIM, w - 2.0 * gap - 48.0);
+                if list[i].running { ui.rect(0, w - gap - 26.0, y + 31.0, 10.0, 10.0, 5.0, ACCENT, ACCENT, 1.0, None); }
+            }
+            if Some(t) := ui_scroll::thumb(ui_scroll::View { extent: content, visible: ui.h - head, offset: offset }, ui.h - head - 8.0, 40.0) {
+                ui.rect(0, w - 5.0, head + 4.0 + t.start, 3.0, t.length, 1.5, DIM, DIM, 0.5, None);
+            }
+            ui.glass(0.0 - 20.0, 0.0 - 20.0, w + 40.0, head + 16.0, 0.0, ui_glass::sheet());
+            _ := ui.text(1, "Sessions", gap + 4.0, top + 39.0, 24.0, 700.0, INK, w - 40.0);
+        }
+        _ := unsafe { gui_vk_end_frame(ui.vk) };
+        ui.sweep();
+        // Insets animate with the keyboard, so follow them for a moment after any input, then sleep.
+        wait = if unsafe { gui_wl_ticks_ns() } < settle { 16 } else { -1 };
+    }
+    if ui.vk != 0 { unsafe { gui_vk_destroy(ui.vk); } }
+    0
+}

@@ -1,0 +1,13 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ml.grail.mobile" android:versionCode="1" android:versionName="0.1">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <application android:label="Grail UI" android:hasCode="false" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" android:windowSoftInputMode="adjustResize">
+            <meta-data android:name="android.app.lib_name" android:value="grailapp" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

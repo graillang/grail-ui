@@ -136,76 +136,76 @@ pub fn open(path: &str) -> Bridge? {
         if lib == 0 {
             return None;
         }
-        unix_adapter_new := dlsym(lib, "accesskit_unix_adapter_new\0".cstr());
+        unix_adapter_new := dlsym(lib, "accesskit_unix_adapter_new".cstr());
         if unix_adapter_new.is_null() {
             return None;
         }
-        unix_adapter_free := dlsym(lib, "accesskit_unix_adapter_free\0".cstr());
+        unix_adapter_free := dlsym(lib, "accesskit_unix_adapter_free".cstr());
         if unix_adapter_free.is_null() {
             return None;
         }
         unix_adapter_update_if_active := dlsym(
             lib,
-            "accesskit_unix_adapter_update_if_active\0".cstr()
+            "accesskit_unix_adapter_update_if_active".cstr()
         );
         if unix_adapter_update_if_active.is_null() {
             return None;
         }
         unix_adapter_update_window_focus_state := dlsym(
             lib,
-            "accesskit_unix_adapter_update_window_focus_state\0".cstr()
+            "accesskit_unix_adapter_update_window_focus_state".cstr()
         );
         if unix_adapter_update_window_focus_state.is_null() {
             return None;
         }
-        node_new := dlsym(lib, "accesskit_node_new\0".cstr());
+        node_new := dlsym(lib, "accesskit_node_new".cstr());
         if node_new.is_null() {
             return None;
         }
-        node_push_child := dlsym(lib, "accesskit_node_push_child\0".cstr());
+        node_push_child := dlsym(lib, "accesskit_node_push_child".cstr());
         if node_push_child.is_null() {
             return None;
         }
-        node_set_label_with_length := dlsym(lib, "accesskit_node_set_label_with_length\0".cstr());
+        node_set_label_with_length := dlsym(lib, "accesskit_node_set_label_with_length".cstr());
         if node_set_label_with_length.is_null() {
             return None;
         }
-        node_set_value_with_length := dlsym(lib, "accesskit_node_set_value_with_length\0".cstr());
+        node_set_value_with_length := dlsym(lib, "accesskit_node_set_value_with_length".cstr());
         if node_set_value_with_length.is_null() {
             return None;
         }
-        node_set_bounds := dlsym(lib, "accesskit_node_set_bounds\0".cstr());
+        node_set_bounds := dlsym(lib, "accesskit_node_set_bounds".cstr());
         if node_set_bounds.is_null() {
             return None;
         }
-        node_set_character_lengths := dlsym(lib, "accesskit_node_set_character_lengths\0".cstr());
-        node_set_text_selection := dlsym(lib, "accesskit_node_set_text_selection\0".cstr());
+        node_set_character_lengths := dlsym(lib, "accesskit_node_set_character_lengths".cstr());
+        node_set_text_selection := dlsym(lib, "accesskit_node_set_text_selection".cstr());
         if node_set_character_lengths.is_null() || node_set_text_selection.is_null() { return None; }
-        tree_update_with_focus := dlsym(lib, "accesskit_tree_update_with_focus\0".cstr());
+        tree_update_with_focus := dlsym(lib, "accesskit_tree_update_with_focus".cstr());
         if tree_update_with_focus.is_null() {
             return None;
         }
-        tree_update_free := dlsym(lib, "accesskit_tree_update_free\0".cstr());
+        tree_update_free := dlsym(lib, "accesskit_tree_update_free".cstr());
         if tree_update_free.is_null() {
             return None;
         }
-        tree_info_new := dlsym(lib, "accesskit_tree_info_new\0".cstr());
+        tree_info_new := dlsym(lib, "accesskit_tree_info_new".cstr());
         if tree_info_new.is_null() {
             return None;
         }
-        tree_update_set_tree_info := dlsym(lib, "accesskit_tree_update_set_tree_info\0".cstr());
+        tree_update_set_tree_info := dlsym(lib, "accesskit_tree_update_set_tree_info".cstr());
         if tree_update_set_tree_info.is_null() {
             return None;
         }
-        tree_update_set_focus := dlsym(lib, "accesskit_tree_update_set_focus\0".cstr());
+        tree_update_set_focus := dlsym(lib, "accesskit_tree_update_set_focus".cstr());
         if tree_update_set_focus.is_null() {
             return None;
         }
-        tree_update_push_node := dlsym(lib, "accesskit_tree_update_push_node\0".cstr());
+        tree_update_push_node := dlsym(lib, "accesskit_tree_update_push_node".cstr());
         if tree_update_push_node.is_null() {
             return None;
         }
-        action_request_free := dlsym(lib, "accesskit_action_request_free\0".cstr());
+        action_request_free := dlsym(lib, "accesskit_action_request_free".cstr());
         if action_request_free.is_null() {
             return None;
         }
