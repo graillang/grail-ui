@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Android (prototype): `android/grail_android.c` implements the window layer on a NativeActivity
-  (touch, scrolling with momentum, on-screen keyboard, insets, surface loss), and the renderer
-  presents to an `ANativeWindow`. `examples/mobile` is a phone screen on both; `android/build.sh`
-  packages it. Needs a Grail with the `android-*` targets.
+- Android and iOS window layers: `android/grail_android.c` with `GrailActivity` (a NativeActivity with a
+  text field for the keyboard) and `ios/grail_ios.m` (UIKit, a CAMetalLayer and static MoltenVK).
+  `phone/` is what they share: events, taps and momentum scrolling, keyboard edits, the photo picker.
+  The UI's window is what system bars and the keyboard leave free; `gui_vk_set_origin` places it.
+  `examples/mobile` is a phone screen; `android/build.sh` packages it. They need a Grail with the
+  `android-*` and `ios-*` targets.
 - `gui_vk_push_rect`, `_spinner`, `_icon`, `_glyph` and `_glyph_sweep` take a descriptor struct, and `gui_wl_set_text_input` drops its unused surrounding-text arguments, so Grail can call them on macOS arm64.
 - Added native Windows (`win32/grail_win32.c`, Win32 + DWM + IMM32 + clipboard/PNG/DIB + async file dialog) and macOS (`cocoa/grail_cocoa.m`, Cocoa `NSWindow` + `NSVisualEffectView` + `CAMetalLayer` + `NSTextInputClient` + pasteboard/PNG + `NSOpenPanel`) platform layers implementing the `gui_wl_*` ABI, cross-platform Win32/Metal Vulkan surface dispatch in `gpu/grail_ui_vk.c` + `gpu/grail_graphics_crossplatform.patch`, and OS-gated `ui_access.grl` / `ui_bidi.grl`.
 - Redesigned the `ui_quad.frag` vector Settings cog (`kind == 8`) as a crisp 6-tooth Lucide/macOS-style outline gear and refined the minimal outline microphone (`kind == 5`) with a clearer capsule-to-cradle air gap and delicate base foot.

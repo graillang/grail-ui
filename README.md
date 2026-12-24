@@ -153,18 +153,21 @@ The same approach works for the optional `access-v*` package. Check the
 grail add --git https://github.com/graillang/grail-ui.git --rev 433587eaa23446d50f0a078a58f3a953746cb1a4 grail-ui-access
 ```
 
-## Android (prototype)
+## Android and iOS
 
-`android/build.sh OUT.apk [arm64-v8a|x86_64 ...]` packages `examples/mobile`, a phone-sized session
-list and conversation drawn with the desktop's renderer, materials, controls, scrolling and text.
-The script's header lists what it needs. Only the window layer (`android/grail_android.c`, the
-`wayland/grail_wl.h` functions) and the screen's layout are new.
+`android/` and `ios/` implement `wayland/grail_wl.h`; `phone/` is what they share. The application is
+a library that exports `app_main_v1`, which runs on a thread of its own. `android/build.sh OUT.apk
+[arm64-v8a|x86_64 ...]` packages `examples/mobile`; Borg's `borg/phone` builds a full app for both.
 
-- A tap is a left click; a drag is finger scrolling. `gui_wl_insets` gives the space under system
-  bars and the keyboard. Destroy the renderer when `gui_wl_surface` changes or becomes null.
-- The device must offer Vulkan 1.3 with descriptor indexing, scalar block layout, buffer device
-  addresses, timeline semaphores, dynamic rendering and synchronization2. There is no fallback.
-- Missing: composing text (IME preedit), clipboard, file picking, accessibility, more than one touch.
+- A tap is a left click; a drag is finger scrolling. The logical size is what system bars and the
+  keyboard leave free: call `gui_vk_set_origin` with `gui_wl_origin_x/y` each frame. Replace the
+  renderer when `gui_wl_generation` changes. `gui_wl_wait_event` does not return in the background.
+- `gui_wl_set_text_input` raises the keyboard. Autocorrection, gestures and composing scripts edit a
+  hidden system field, whose changes arrive as backspaces and text.
+- `gui_wl_open_file_dialog` is the photo picker. `gui_wl_take_link` is a link that opened the app.
+- Android needs Vulkan 1.3 with descriptor indexing, scalar block layout, buffer device addresses,
+  timeline semaphores, dynamic rendering and synchronization2; iOS links MoltenVK.
+- Missing: pasting images, accessibility, more than one touch.
 
 ## Display assumptions
 
