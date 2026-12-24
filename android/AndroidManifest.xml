@@ -2,7 +2,7 @@
     <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
     <application android:label="Grail UI" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name="ml.grail.ui.GrailActivity" android:exported="true" android:screenOrientation="portrait"
-            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" android:windowSoftInputMode="adjustResize">
+            android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|density|uiMode" android:windowSoftInputMode="stateAlwaysHidden|adjustResize">
             <meta-data android:name="android.app.lib_name" android:value="grailapp" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

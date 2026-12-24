@@ -58,6 +58,8 @@ public class GrailActivity extends NativeActivity {
         super.onCreate(state);
         field = new Field(this);
         addContentView(field, new ViewGroup.LayoutParams(1, 1));
+        getWindow().getDecorView().setFocusableInTouchMode(true); // so the field is not focused until asked
+        getWindow().getDecorView().requestFocus();
     }
 
     @Override
@@ -122,6 +124,7 @@ public class GrailActivity extends NativeActivity {
                 keyboard.showSoftInput(field, 0);
             } else {
                 keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
+                field.clearFocus();
             }
         });
     }
