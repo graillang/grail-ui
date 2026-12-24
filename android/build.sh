@@ -36,13 +36,14 @@ for abi in "${abis[@]}"; do
         "${cc[@]}" -I"$work/graphics/include" -c "$work/graphics/src/$src.c" -o "$obj/gfx_$src.o"
     done
     "${cc[@]}" -I"$root/gpu" -I"$work/graphics/include" -c "$root/gpu/grail_ui_vk.c" -o "$obj/ui_vk.o"
-    "${cc[@]}" -Werror -I"$root/wayland" -I"$glue" -c "$root/android/grail_android.c" -o "$obj/platform.o"
+    "${cc[@]}" -Werror -I"$root/wayland" -I"$root/phone" -I"$glue" -c "$root/android/grail_android.c" -o "$obj/platform.o"
+    "${cc[@]}" -Werror -I"$root/wayland" -I"$root/phone" -I"$glue" -c "$root/phone/grail_phone.c" -o "$obj/phone.o"
     "${cc[@]}" -w -I"$glue" -c "$glue/android_native_app_glue.c" -o "$obj/glue.o"
     (cd "$root" && "$GRAIL" build --staticlib --release --target "android-$arch" --module-root src --module-root text/src \
         -o "$obj/libapp.a" examples/mobile/main.grl)
     "$bin/$arch-linux-android30-clang++" -shared -static-libstdc++ -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
         -Wl,-soname,libgrailapp.so -u ANativeActivity_onCreate -Wl,--export-dynamic-symbol=ANativeActivity_onCreate -Wl,--export-dynamic-symbol=Java_* \
-        "$obj"/{glue,platform,ui_vk,hb,hb-raster-draw,hb-raster-image,hb-raster-paint}.o "$obj"/gfx_*.o "$obj/libapp.a" \
+        "$obj"/{glue,platform,phone,ui_vk,hb,hb-raster-draw,hb-raster-image,hb-raster-paint}.o "$obj"/gfx_*.o "$obj/libapp.a" \
         -landroid -llog -ldl -lm -o "$stage/lib/$abi/libgrailapp.so"
 done
 

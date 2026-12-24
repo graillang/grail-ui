@@ -1,0 +1,398 @@
+/* grail_ios.m - the grail_wl.h platform layer on UIKit, drawing to a CAMetalLayer.
+ *
+ * UIKit keeps the main thread; the application's app_main_v1 runs on its own. What it shares with
+ * Android - events, gestures, waiting - is in phone/. */
+#import <QuartzCore/CAMetalLayer.h>
+#import <UIKit/UIKit.h>
+
+#include "grail_phone.h"
+
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+
+extern int32_t app_main_v1(void);
+
+static pthread_mutex_t wait_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t woken = PTHREAD_COND_INITIALIZER, parked = PTHREAD_COND_INITIALIZER;
+static int wakes, waiting; /* events since the UI thread last waited; whether it waits without a surface */
+static uint32_t pixel_w, pixel_h;
+static NSString *opened_link;
+
+void phone_wake(gui_wl *w)
+{
+    (void)w;
+    pthread_mutex_lock(&wait_lock);
+    wakes = 1;
+    pthread_cond_signal(&woken);
+    pthread_mutex_unlock(&wait_lock);
+}
+
+void phone_pump(gui_wl *w, int timeout_ms)
+{
+    pthread_mutex_lock(&wait_lock);
+    waiting = w->surface == NULL;
+    if (waiting) pthread_cond_signal(&parked);
+    if (!wakes && timeout_ms != 0) {
+        if (timeout_ms < 0) {
+            pthread_cond_wait(&woken, &wait_lock);
+        } else {
+            struct timespec left = { timeout_ms / 1000, (long)(timeout_ms % 1000) * 1000000l };
+            pthread_cond_timedwait_relative_np(&woken, &wait_lock, &left);
+        }
+    }
+    wakes = 0;
+    waiting = 0;
+    pthread_mutex_unlock(&wait_lock);
+}
+
+/* The keyboard's text field: autocorrection, dictation and composing scripts work on its text, and
+ * each change reaches the UI as the backspaces and text that make the same edit at its caret. */
+@interface GrailField : UITextView <UITextViewDelegate>
+@property(nonatomic, copy) NSString *sent;
+- (void)forget;
+@end
+
+@implementation GrailField
+- (instancetype)init
+{
+    self = [super initWithFrame:CGRectMake(0, -100, 10, 40) textContainer:nil];
+    self.delegate = self;
+    self.sent = @"";
+    self.returnKeyType = UIReturnKeySend;
+    self.keyboardAppearance = UIKeyboardAppearanceDark;
+    self.isAccessibilityElement = NO;
+    return self;
+}
+
+- (void)forget
+{
+    if (!self.sent.length && !self.text.length) return;
+    self.sent = @"";
+    self.text = @"";
+}
+
+- (void)textViewDidChange:(UITextView *)view
+{
+    NSString *now = self.text;
+    NSUInteger same = 0, most = MIN(now.length, self.sent.length);
+    while (same < most && [now characterAtIndex:same] == [self.sent characterAtIndex:same]) ++same;
+    if (same > 0 && CFStringIsSurrogateHighCharacter([now characterAtIndex:same - 1])) --same;
+    NSString *gone = [self.sent substringFromIndex:same];
+    int back = (int)([gone lengthOfBytesUsingEncoding:NSUTF32LittleEndianStringEncoding] / 4);
+    NSString *add = [now substringFromIndex:same];
+    (void)view;
+    self.sent = now;
+    if (back || add.length) phone_edit(&phone_window, back, add.UTF8String);
+}
+
+- (BOOL)textView:(UITextView *)view shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text
+{
+    (void)view;
+    (void)range;
+    if (![text isEqualToString:@"\n"]) return YES;
+    phone_key(&phone_window, 40);
+    [self forget];
+    return NO;
+}
+
+- (void)deleteBackward
+{
+    if (self.text.length) [super deleteBackward];
+    else phone_edit(&phone_window, 1, ""); /* text from before the field's memory */
+}
+@end
+
+@interface GrailView : UIView
+@property(nonatomic, strong) GrailField *field;
+@property(nonatomic) CGFloat keyboard;
+@property(nonatomic, strong) UITouch *finger;
+@end
+
+@implementation GrailView
++ (Class)layerClass { return CAMetalLayer.class; }
+
+/* The UI's window is what the system leaves free, so the keyboard shrinks it like any resize. */
+- (void)measure
+{
+    gui_wl *w = &phone_window;
+    CGFloat scale = self.window.screen.nativeScale ?: UIScreen.mainScreen.nativeScale;
+    UIEdgeInsets safe = self.safeAreaInsets;
+    CAMetalLayer *layer = (CAMetalLayer *)self.layer;
+    CGSize size = self.bounds.size;
+    if (size.width < 1 || size.height < 1) return;
+    self.contentScaleFactor = scale;
+    layer.contentsScale = scale;
+    layer.drawableSize = CGSizeMake(round(size.width * scale), round(size.height * scale));
+    pixel_w = (uint32_t)layer.drawableSize.width;
+    pixel_h = (uint32_t)layer.drawableSize.height;
+    w->scale = (float)scale;
+    w->inset[0] = (float)(safe.left * scale);
+    w->inset[1] = (float)(safe.top * scale);
+    w->inset[2] = (float)(safe.right * scale);
+    w->inset[3] = (float)(MAX(safe.bottom, self.keyboard) * scale);
+    phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+}
+
+- (void)layoutSubviews
+{
+    [super layoutSubviews];
+    [self measure];
+}
+
+- (void)safeAreaInsetsDidChange
+{
+    [super safeAreaInsetsDidChange];
+    [self measure];
+}
+
+- (void)keyboardMoved:(NSNotification *)note
+{
+    CGRect frame = [self convertRect:[note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+    self.keyboard = MAX(0, CGRectGetMaxY(self.bounds) - CGRectGetMinY(frame));
+    [self measure];
+}
+
+- (void)touch:(UITouch *)touch phase:(int)phase
+{
+    gui_wl *w = &phone_window;
+    CGPoint p = [touch locationInView:self];
+    float x = (float)p.x - w->inset[0] / w->scale, y = (float)p.y - w->inset[1] / w->scale;
+    uint64_t at = (uint64_t)(touch.timestamp * 1e9);
+    if (phase == 0) phone_down(w, x, y, at);
+    else phone_move(w, x, y, at, phase == 2);
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    (void)event;
+    if (self.finger) return;
+    self.finger = touches.anyObject;
+    [self touch:self.finger phase:0];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    (void)event;
+    if (self.finger && [touches containsObject:self.finger]) [self touch:self.finger phase:1];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    (void)event;
+    if (!self.finger || ![touches containsObject:self.finger]) return;
+    [self touch:self.finger phase:2];
+    self.finger = nil;
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
+{
+    (void)event;
+    if (!self.finger || ![touches containsObject:self.finger]) return;
+    phone_cancel(&phone_window);
+    self.finger = nil;
+}
+@end
+
+@interface GrailController : UIViewController
+@end
+
+@implementation GrailController
+- (void)loadView
+{
+    GrailView *view = [[GrailView alloc] init];
+    view.backgroundColor = [UIColor colorWithRed:0x12 / 255.0 green:0x0f / 255.0 blue:0x10 / 255.0 alpha:1];
+    view.opaque = YES;
+    view.field = [[GrailField alloc] init];
+    [view addSubview:view.field];
+    self.view = view;
+    [NSNotificationCenter.defaultCenter addObserver:view selector:@selector(keyboardMoved:)
+                                               name:UIKeyboardWillChangeFrameNotification object:nil];
+}
+- (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
+@end
+
+static GrailView *view_of(void) { return (__bridge GrailView *)phone_window.platform; }
+
+static void *run_app(void *arg)
+{
+    (void)arg;
+    @autoreleasepool {
+        app_main_v1();
+    }
+    exit(0);
+}
+
+@interface GrailScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+
+@implementation GrailScene
+- (void)open:(NSSet<UIOpenURLContext *> *)links
+{
+    NSString *link = links.anyObject.URL.absoluteString;
+    if (!link) return;
+    @synchronized(GrailScene.class) { opened_link = link; }
+    phone_event(&phone_window, GUI_WL_FOCUS, 0, 1u, 0.0f, 0.0f, NULL); /* when the UI looks for one */
+}
+
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
+{
+    static dispatch_once_t once;
+    (void)session;
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [[GrailController alloc] init];
+    [self.window makeKeyAndVisible];
+    phone_window.platform = (__bridge void *)self.window.rootViewController.view;
+    [self.window layoutIfNeeded];
+    [self open:options.URLContexts];
+    dispatch_once(&once, ^{
+        pthread_t thread;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 8u << 20);
+        pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+        pthread_create(&thread, &attr, run_app, NULL);
+        pthread_detach(thread);
+    });
+}
+
+- (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)links
+{
+    (void)scene;
+    [self open:links];
+}
+
+- (void)sceneWillEnterForeground:(UIScene *)scene
+{
+    (void)scene;
+    phone_window.surface = (__bridge void *)view_of().layer;
+    if (!phone_window.generation) phone_window.generation = 1; /* the layer outlives the background */
+    [view_of() measure];
+}
+
+/* The GPU is off limits once this returns, so wait for the UI thread to stop drawing. */
+- (void)sceneDidEnterBackground:(UIScene *)scene
+{
+    struct timespec most = { 2, 0 };
+    (void)scene;
+    phone_window.surface = NULL;
+    phone_event(&phone_window, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+    pthread_mutex_lock(&wait_lock);
+    while (!waiting && pthread_cond_timedwait_relative_np(&parked, &wait_lock, &most) == 0) {}
+    pthread_mutex_unlock(&wait_lock);
+}
+
+- (void)sceneDidBecomeActive:(UIScene *)scene
+{
+    (void)scene;
+    phone_window.focused = 1;
+    phone_event(&phone_window, GUI_WL_FOCUS, 0, 1u, 0.0f, 0.0f, NULL);
+}
+
+- (void)sceneWillResignActive:(UIScene *)scene
+{
+    (void)scene;
+    phone_window.focused = 0;
+    phone_event(&phone_window, GUI_WL_FOCUS, 0, 0u, 0.0f, 0.0f, NULL);
+}
+@end
+
+@interface GrailApp : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation GrailApp
+- (UISceneConfiguration *)application:(UIApplication *)application
+    configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
+{
+    UISceneConfiguration *config = [UISceneConfiguration configurationWithName:nil sessionRole:session.role];
+    (void)application;
+    (void)options;
+    config.delegateClass = GrailScene.class;
+    return config;
+}
+@end
+
+void gui_wl_close(gui_wl *w) { (void)w; } /* iOS apps do not close themselves */
+void *gui_wl_display(const gui_wl *w) { return w->platform; }
+uint32_t gui_wl_pixel_width(const gui_wl *w) { (void)w; return pixel_w; }
+uint32_t gui_wl_pixel_height(const gui_wl *w) { (void)w; return pixel_h; }
+
+void gui_wl_set_text_input(gui_wl *w, int enabled, int32_t x, int32_t y, int32_t width, int32_t height)
+{
+    int was = w->text_input;
+    (void)x; (void)y; (void)width; (void)height;
+    w->text_input = enabled;
+    if (!enabled && !was) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        GrailField *field = view_of().field;
+        if (enabled) {
+            [field forget]; /* the caret is somewhere else */
+            [field becomeFirstResponder];
+        } else {
+            [field resignFirstResponder];
+        }
+    });
+}
+
+static size_t copy_out(NSString *text, char *out, size_t cap)
+{
+    const char *utf = text.UTF8String;
+    size_t n = utf ? strlen(utf) : 0;
+    if (n >= cap) n = 0; /* never a clipped value */
+    if (n) memcpy(out, utf, n);
+    if (cap) out[n] = 0;
+    return n;
+}
+
+size_t gui_wl_clipboard_get(gui_wl *w, char *out, size_t cap)
+{
+    __block NSString *text = nil;
+    (void)w;
+    dispatch_sync(dispatch_get_main_queue(), ^{ text = UIPasteboard.generalPasteboard.string; });
+    return copy_out(text, out, cap);
+}
+
+int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
+{
+    NSString *text = [[NSString alloc] initWithBytes:utf8 length:len encoding:NSUTF8StringEncoding];
+    (void)w;
+    if (!text) return -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ UIPasteboard.generalPasteboard.string = text; });
+    return 0;
+}
+
+size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap)
+{
+    NSString *link;
+    (void)w;
+    @synchronized(GrailScene.class) {
+        link = opened_link;
+        opened_link = nil;
+    }
+    return copy_out(link, out, cap);
+}
+
+int gui_wl_open_url(gui_wl *w, const char *url)
+{
+    NSURL *to = [NSURL URLWithString:@(url)];
+    (void)w;
+    if (!to) return -1;
+    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:to options:@{} completionHandler:nil]; });
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    @autoreleasepool {
+        NSString *data = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+        NSString *app = NSBundle.mainBundle.resourcePath;
+        [NSFileManager.defaultManager createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:nil];
+        for (NSString *name in @[ @"HOME", @"XDG_CONFIG_HOME", @"XDG_DATA_HOME", @"XDG_RUNTIME_DIR" ])
+            setenv(name.UTF8String, data.fileSystemRepresentation, 1);
+        setenv("GRAIL_APP_RESOURCES", app.fileSystemRepresentation, 1);
+        phone_window.scale = 1.0f;
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(GrailApp.class));
+    }
+}

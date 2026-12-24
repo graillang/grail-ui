@@ -1,0 +1,50 @@
+/* grail_phone.h - what the Android and iOS window layers share: the event queue, touch as clicks and
+ * momentum scrolling, and a system text field's edits as the UI's own keys and text.
+ *
+ * The UI runs on a thread of its own; the system's thread writes events. */
+#ifndef GRAIL_PHONE_H
+#define GRAIL_PHONE_H
+
+#include "grail_wl.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define PHONE_QUEUE 128u
+
+struct gui_wl {
+    void *platform;
+    void *surface;              /* the native window or layer; NULL without one */
+    float scale;
+    float inset[4];             /* left, top, right, bottom the system covers, in pixels */
+    uint32_t generation;        /* counts surfaces */
+    int focused, closed, resumed, text_input;
+    /* The gesture. */
+    float x, y, down_x, down_y; /* logical */
+    int pressed, scrolling;
+    uint64_t moved_ns;          /* the last drag sample, and its speed in logical px/s */
+    float velocity;
+    /* The queue. */
+    gui_wl_event queue[PHONE_QUEUE];
+    uint32_t head, count;
+    uint64_t taken_ns;          /* when an event was last handed out */
+    char last_text[512];
+};
+
+extern struct gui_wl phone_window;
+
+/* The platform: runs the system's work for up to timeout_ms (-1: until there is some), and wakes
+ * a UI thread waiting in it. */
+void phone_pump(gui_wl *w, int timeout_ms);
+void phone_wake(gui_wl *w);
+
+void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text);
+void phone_down(gui_wl *w, float x, float y, uint64_t at_ns);
+void phone_move(gui_wl *w, float x, float y, uint64_t at_ns, int up);
+void phone_cancel(gui_wl *w);
+/* A text field's edit: remove this many characters before the caret, then insert. */
+void phone_edit(gui_wl *w, int backspaces, const char *utf8);
+/* A key as a USB HID scancode, pressed and released. */
+void phone_key(gui_wl *w, uint32_t hid);
+
+#endif
