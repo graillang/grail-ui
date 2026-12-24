@@ -4,6 +4,7 @@
  * it shares with iOS - events, gestures, waiting - is in phone/. */
 #include "grail_phone.h"
 
+#include <fcntl.h>
 #include <android/configuration.h>
 #include <android/log.h>
 #include <android/native_window.h>
@@ -411,24 +412,32 @@ int gui_wl_open_url(gui_wl *w, const char *url)
     return ok;
 }
 
-/* stderr goes to the log, where a renderer error or a Grail failure can be read. */
-static void *log_stderr(void *arg)
+/* stderr goes to a file: a failing process is gone before a pipe to the system log would be read.
+ * The next start logs what the last one left. */
+static void keep_stderr(const char *dir)
 {
-    char line[512];
-    FILE *in = fdopen((int)(intptr_t)arg, "r");
-    while (in && fgets(line, sizeof(line), in)) __android_log_write(ANDROID_LOG_INFO, "grail", line);
-    return NULL;
+    char path[512], line[512];
+    long size;
+    FILE *last;
+    int fd;
+    snprintf(path, sizeof(path), "%s/stderr.log", dir);
+    last = fopen(path, "r");
+    if (last) {
+        if (fseek(last, 0, SEEK_END) == 0 && (size = ftell(last)) > 4096) fseek(last, size - 4096, SEEK_SET);
+        else rewind(last);
+        while (fgets(line, sizeof(line), last)) __android_log_print(ANDROID_LOG_INFO, "grail", "last run: %s", line);
+        fclose(last);
+    }
+    fd = open(path, O_CREAT | O_TRUNC | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) return;
+    dup2(fd, STDERR_FILENO);
+    close(fd);
+    setvbuf(stderr, NULL, _IOLBF, 0);
 }
 
 void android_main(struct android_app *app)
 {
-    int ends[2];
-    pthread_t thread;
-    if (pipe(ends) == 0) {
-        dup2(ends[1], STDERR_FILENO);
-        setvbuf(stderr, NULL, _IOLBF, 0);
-        if (pthread_create(&thread, NULL, log_stderr, (void *)(intptr_t)ends[0]) == 0) pthread_detach(thread);
-    }
+    keep_stderr(app->activity->internalDataPath);
     memset(&phone_window, 0, sizeof(phone_window));
     phone_window.platform = app;
     phone_window.scale = (float)AConfiguration_getDensity(app->config) / 160.0f;

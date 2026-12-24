@@ -57,9 +57,8 @@ public class GrailActivity extends NativeActivity {
         }
         super.onCreate(state);
         field = new Field(this);
+        field.setFocusable(false); // or the system brings the keyboard up with the window
         addContentView(field, new ViewGroup.LayoutParams(1, 1));
-        getWindow().getDecorView().setFocusableInTouchMode(true); // so the field is not focused until asked
-        getWindow().getDecorView().requestFocus();
     }
 
     @Override
@@ -119,12 +118,15 @@ public class GrailActivity extends NativeActivity {
         runOnUiThread(() -> {
             InputMethodManager keyboard = getSystemService(InputMethodManager.class);
             if (on) {
+                field.setFocusable(true);
+                field.setFocusableInTouchMode(true);
                 field.forget();
                 field.requestFocus();
                 keyboard.showSoftInput(field, 0);
             } else {
                 keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
                 field.clearFocus();
+                field.setFocusable(false);
             }
         });
     }

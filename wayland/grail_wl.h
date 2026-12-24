@@ -115,6 +115,8 @@ uint64_t gui_wl_ticks_ns(void);
  * keyboard leave free; its corner is this many pixels into the surface (gui_vk_set_origin). */
 float gui_wl_origin_x(const gui_wl *w);
 float gui_wl_origin_y(const gui_wl *w);
+/* What the system covers under the window, in pixels: painted, but nothing to touch goes there. */
+float gui_wl_below(const gui_wl *w);
 /* Counts surfaces: a renderer made for an earlier one must be replaced. */
 uint32_t gui_wl_generation(const gui_wl *w);
 /* 1 once after the app returns from the background, when its connections are likely dead. */

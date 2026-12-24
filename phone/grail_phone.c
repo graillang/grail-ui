@@ -201,6 +201,7 @@ uint32_t gui_wl_logical_width(const gui_wl *w) { return (uint32_t)(((float)gui_w
 uint32_t gui_wl_logical_height(const gui_wl *w) { return (uint32_t)(((float)gui_wl_pixel_height(w) - w->inset[1] - w->inset[3]) / w->scale); }
 float gui_wl_origin_x(const gui_wl *w) { return w->inset[0]; }
 float gui_wl_origin_y(const gui_wl *w) { return w->inset[1]; }
+float gui_wl_below(const gui_wl *w) { return w->inset[3]; }
 uint32_t gui_wl_generation(const gui_wl *w) { return w->generation; }
 int gui_wl_take_resumed(gui_wl *w) { int was = w->resumed; w->resumed = 0; return was; }
 float gui_wl_scale(const gui_wl *w) { return w->scale; }

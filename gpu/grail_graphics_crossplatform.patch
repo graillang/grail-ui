@@ -367,7 +367,7 @@
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,7 +3243,8 @@
+@@ -3188,9 +3243,12 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -375,9 +375,14 @@
 +    info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
 +                      (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
      info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-     info.preTransform = caps.currentTransform;
+-    info.preTransform = caps.currentTransform;
++    /* Android would have the app draw rotated to spare its compositor a pass. Upright instead. */
++    info.preTransform = (caps.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)
++        ? VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR : caps.currentTransform;
      {
-@@ -3345,27 +3401,25 @@
+         VkCompositeAlphaFlagBitsKHR ca = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+         if (swap->alpha_mode == GR_ALPHA_PREMULTIPLIED) {
+@@ -3345,27 +3403,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -415,7 +420,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3432,66 @@
+@@ -3378,11 +3434,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -487,3 +492,19 @@
          free(swap);
          return GR_ERROR_BACKEND;
      }
+@@ -3571,6 +3682,15 @@
+ 
+     (void)wait_value;
+     result = queue->device->queue_present(queue->queue, &info);
++#ifdef __ANDROID__
++    /* A turned screen reports this for every upright frame. Only a new size needs new images. */
++    if (result == VK_SUBOPTIMAL_KHR) {
++        VkSurfaceCapabilitiesKHR now;
++        if (queue->device->surface_capabilities(queue->device->physical, swap->surface, &now) == VK_SUCCESS &&
++            now.currentExtent.width == swap->width && now.currentExtent.height == swap->height)
++            result = VK_SUCCESS;
++    }
++#endif
+     if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+         return GR_ERROR_NOT_READY;
+     if (result != VK_SUCCESS)
