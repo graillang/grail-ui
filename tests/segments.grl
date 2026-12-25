@@ -10,7 +10,7 @@ $no_alloc fn gutters() {
                 mut edge: i64 = -11;
                 fits := count > 0 && w >= count + gap * (count - 1);
                 for i in count {
-                    if let Some(r) = ui_segments::spaced_cell(s, gap.i64(), i) {
+                    if Some(r) := ui_segments::spaced_cell(s, gap.i64(), i) {
                         assert(fits && r.x == edge && r.w > 0);
                         edge = r.x + r.w + gap.i64();
                     } else { assert(!fits); }
@@ -20,11 +20,11 @@ $no_alloc fn gutters() {
                     x := px.i64() - 12;
                     mut expected := count;
                     for i in count {
-                        if let Some(r) = ui_segments::spaced_cell(s, gap.i64(), i) {
+                        if Some(r) := ui_segments::spaced_cell(s, gap.i64(), i) {
                             if ui_geometry::contains(r, x, 13) { expected = i; }
                         }
                     }
-                    if let Some(i) = ui_segments::spaced_hit(s, gap.i64(), x, 13) {
+                    if Some(i) := ui_segments::spaced_hit(s, gap.i64(), x, 13) {
                         assert(i < count && i == expected);
                     } else { assert(expected == count); }
                 }
