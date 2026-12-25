@@ -472,6 +472,37 @@ void main() {
         return;
     }
 
+    if (kind == 12) {
+        // Crisp SF-Symbol-style Eye icon (watchers indicator)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float hw = max(pr.params.z, 1.0) / sz * 0.5;
+        vec2 p = (v_pos - center) / sz;
+        vec2 q = abs(p);
+        float r = 1.00;
+        float d = 0.46;
+        float b = sqrt(r * r - d * d);
+        float d_vesica = ((q.x - b) * d > q.y * b)
+            ? length(q - vec2(b, 0.0))
+            : length(q - vec2(0.0, -d)) - r;
+        float d_lids = abs(d_vesica) - hw;
+        float d_pupil = length(p) - 0.25;
+        float aa = 0.72 / sz;
+        float lid_cov = 1.0 - smoothstep(-aa, aa, d_lids);
+        float pupil_cov = 1.0 - smoothstep(-aa, aa, d_pupil);
+        float cov = max(lid_cov, pupil_cov);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
+        }
+        return;
+    }
+
     // kind == 0: Euclidean-normalized G2 squircle / rounded rect
     vec2 half_sz = pr.rect.zw * 0.5;
     vec2 center = pr.rect.xy + half_sz;
