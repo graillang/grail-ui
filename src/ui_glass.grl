@@ -125,7 +125,7 @@ $no_alloc pub fn mode_colors(mode: Mode) -> ModeColors {
         .Thinking => ModeColors { primary: 0x8a5cf6, secondary: 0x4f5bd5, height_frac: 0.18, intensity: 0.42 },
         .Tool => ModeColors { primary: 0x38bdf8, secondary: 0x2563eb, height_frac: 0.18, intensity: 0.42 },
         .Streaming => ModeColors { primary: 0xf27d24, secondary: 0xc84b24, height_frac: 0.18, intensity: 0.42 },
-        .Approval => ModeColors { primary: 0xffb830, secondary: 0xe36d17, height_frac: 0.16, intensity: 0.96 },
+        .Approval => ModeColors { primary: 0x2563eb, secondary: 0x1e3a8a, height_frac: 0.16, intensity: 0.96 },
         .Error => ModeColors { primary: 0xe04258, secondary: 0x8c1c36, height_frac: 0.15, intensity: 0.90 }
     }
 }

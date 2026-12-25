@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Switched the `Approval` bottom aurora glow from amber (`0xffb830` / `0xe36d17`) to deep blue (`0x2563eb` / `0x1e3a8a`).
 - Android and iOS window layers: `android/grail_android.c` with `GrailActivity` (a NativeActivity with a
   text field for the keyboard) and `ios/grail_ios.m` (UIKit, a CAMetalLayer and static MoltenVK).
   `phone/` is what they share: events, taps and momentum scrolling, keyboard edits, the photo picker.
