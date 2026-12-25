@@ -128,6 +128,13 @@ int gui_wl_take_resumed(gui_wl *w);
 /* A link the system opened the app with, once; the length, or 0. */
 size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap);
 int gui_wl_open_url(gui_wl *w, const char *url);
+/* Native voice dictation: start listening, stop to finish, cancel, and poll state.
+ * gui_wl_dictate_poll returns 0 (idle), 1 (listening), 2 (transcribing), 3 (done: text in out),
+ * or -1 (error: message in out). Done and error reset the state to idle once read. */
+int gui_wl_dictate_start(gui_wl *w);
+void gui_wl_dictate_stop(gui_wl *w);
+void gui_wl_dictate_cancel(gui_wl *w);
+int gui_wl_dictate_poll(gui_wl *w, char *out, size_t cap);
 #endif
 
 #if defined(_WIN32)

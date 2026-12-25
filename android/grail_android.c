@@ -317,6 +317,45 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_picked(JNIEnv *env, jclass
     phone_picked(&phone_window, copy_out(env, path, out, sizeof(out)) ? out : NULL);
 }
 
+static size_t copy_out_trunc(JNIEnv *env, jstring from, char *out, size_t cap)
+{
+    const char *utf = from ? (*env)->GetStringUTFChars(env, from, NULL) : NULL;
+    size_t n = utf ? strlen(utf) : 0;
+    if (cap == 0) {
+        if (utf) (*env)->ReleaseStringUTFChars(env, from, utf);
+        return 0;
+    }
+    if (n >= cap) {
+        n = cap - 1;
+        while (n > 0 && ((unsigned char)utf[n] & 0xc0u) == 0x80u) n--;
+    }
+    if (utf && n) memcpy(out, utf, n);
+    if (utf) (*env)->ReleaseStringUTFChars(env, from, utf);
+    out[n] = 0;
+    return n;
+}
+
+void phone_dictate_start(gui_wl *w) { call_activity(w, "dictateStart", "()V", JNI_FALSE); }
+void phone_dictate_stop(gui_wl *w) { call_activity(w, "dictateStop", "()V", JNI_FALSE); }
+void phone_dictate_cancel(gui_wl *w) { call_activity(w, "dictateCancel", "()V", JNI_FALSE); }
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_dictateState(JNIEnv *env, jclass c, jint state)
+{
+    (void)env; (void)c;
+    phone_dictate_state(&phone_window, (int)state);
+}
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_dictated(JNIEnv *env, jclass c, jstring text, jstring err)
+{
+    char tbuf[8192];
+    char ebuf[512];
+    size_t tn, en;
+    (void)c;
+    tn = copy_out_trunc(env, text, tbuf, sizeof(tbuf));
+    en = copy_out_trunc(env, err, ebuf, sizeof(ebuf));
+    phone_dictate_done(&phone_window, tn ? tbuf : NULL, en ? ebuf : NULL);
+}
+
 /* Shows or hides the on-screen keyboard; asked again while it is up, forgets what was typed: the
  * caret is somewhere else. */
 void gui_wl_set_text_input(gui_wl *w, int enabled, int32_t x, int32_t y, int32_t width, int32_t height)

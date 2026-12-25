@@ -2,7 +2,9 @@
  *
  * UIKit keeps the main thread; the application's app_main_v1 runs on its own. What it shares with
  * Android - events, gestures, waiting - is in phone/. */
+#import <AVFoundation/AVFoundation.h>
 #import <PhotosUI/PhotosUI.h>
+#import <Speech/Speech.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
 
@@ -299,6 +301,192 @@ void phone_pick(gui_wl *w)
     dispatch_async(dispatch_get_main_queue(), ^{ [(GrailController *)view_of().window.rootViewController pick]; });
 }
 
+/* Native iOS voice dictation via AVAudioEngine + SFSpeechRecognizer (main queue). */
+static AVAudioEngine *dict_engine;
+static SFSpeechAudioBufferRecognitionRequest *dict_req;
+static SFSpeechRecognitionTask *dict_task;
+static NSString *dict_best;
+static uint64_t dict_gen;
+static int dict_active;
+
+static void ios_dictate_cleanup(void)
+{
+    if (dict_engine) {
+        if (dict_engine.isRunning) [dict_engine stop];
+        [dict_engine.inputNode removeTapOnBus:0];
+        dict_engine = nil;
+    }
+    if (dict_req) {
+        [dict_req endAudio];
+        dict_req = nil;
+    }
+    if (dict_task) {
+        [dict_task cancel];
+        dict_task = nil;
+    }
+    dict_best = nil;
+    dict_active = 0;
+    [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+
+static void ios_dictate_begin(uint64_t gen)
+{
+    SFSpeechRecognizer *rec;
+    AVAudioSession *session;
+    AVAudioInputNode *input;
+    AVAudioFormat *fmt;
+    NSError *err = nil;
+
+    if (gen != dict_gen) return;
+    rec = [[SFSpeechRecognizer alloc] init];
+    if (!rec || !rec.isAvailable) {
+        ios_dictate_cleanup();
+        phone_dictate_done(&phone_window, NULL, "Speech recognition unavailable");
+        return;
+    }
+    session = [AVAudioSession sharedInstance];
+    if (![session setCategory:AVAudioSessionCategoryRecord
+                         mode:AVAudioSessionModeMeasurement
+                      options:AVAudioSessionCategoryOptionDuckOthers
+                        error:&err]
+        || ![session setActive:YES withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:&err]) {
+        ios_dictate_cleanup();
+        phone_dictate_done(&phone_window, NULL, "Could not open microphone");
+        return;
+    }
+    dict_engine = [[AVAudioEngine alloc] init];
+    input = dict_engine.inputNode;
+    fmt = [input outputFormatForBus:0];
+    if (!fmt || fmt.sampleRate <= 0.0 || fmt.channelCount == 0) {
+        ios_dictate_cleanup();
+        phone_dictate_done(&phone_window, NULL, "No microphone input available");
+        return;
+    }
+    dict_req = [[SFSpeechAudioBufferRecognitionRequest alloc] init];
+    dict_req.shouldReportPartialResults = YES;
+    if (@available(iOS 16.0, *)) dict_req.addsPunctuation = YES;
+    dict_best = @"";
+    dict_active = 1;
+
+    SFSpeechAudioBufferRecognitionRequest *req = dict_req;
+    [input installTapOnBus:0 bufferSize:1024 format:fmt block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        (void)when;
+        [req appendAudioPCMBuffer:buffer];
+    }];
+    [dict_engine prepare];
+    if (![dict_engine startAndReturnError:&err]) {
+        ios_dictate_cleanup();
+        phone_dictate_done(&phone_window, NULL, "Could not start audio engine");
+        return;
+    }
+    phone_dictate_state(&phone_window, 1);
+    dict_task = [rec recognitionTaskWithRequest:dict_req resultHandler:^(SFSpeechRecognitionResult *result, NSError *taskErr) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gen != dict_gen || !dict_active) return;
+            if (result && result.bestTranscription.formattedString.length > 0) {
+                dict_best = [result.bestTranscription.formattedString copy];
+            }
+            if ((result && result.isFinal) || taskErr) {
+                NSString *text = [dict_best stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                ios_dictate_cleanup();
+                if (text.length > 0) {
+                    phone_dictate_done(&phone_window, text.UTF8String, NULL);
+                } else {
+                    phone_dictate_done(&phone_window, NULL, "No speech detected");
+                }
+            }
+        });
+    }];
+}
+
+static void ios_request_mic_and_begin(uint64_t gen)
+{
+    void (^after_mic)(BOOL) = ^(BOOL granted) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gen != dict_gen) return;
+            if (!granted) {
+                ios_dictate_cleanup();
+                phone_dictate_done(&phone_window, NULL, "Microphone permission denied");
+                return;
+            }
+            ios_dictate_begin(gen);
+        });
+    };
+#if defined(__IPHONE_17_0) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_17_0
+    if (@available(iOS 17.0, *)) {
+        [AVAudioApplication requestRecordPermissionWithCompletionHandler:after_mic];
+        return;
+    }
+#endif
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [[AVAudioSession sharedInstance] requestRecordPermission:after_mic];
+#pragma clang diagnostic pop
+}
+
+void phone_dictate_start(gui_wl *w)
+{
+    (void)w;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ios_dictate_cleanup();
+        dict_gen++;
+        uint64_t gen = dict_gen;
+        SFSpeechRecognizerAuthorizationStatus status = [SFSpeechRecognizer authorizationStatus];
+        if (status == SFSpeechRecognizerAuthorizationStatusAuthorized) {
+            ios_request_mic_and_begin(gen);
+        } else if (status == SFSpeechRecognizerAuthorizationStatusNotDetermined) {
+            [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus next) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (gen != dict_gen) return;
+                    if (next == SFSpeechRecognizerAuthorizationStatusAuthorized) ios_request_mic_and_begin(gen);
+                    else phone_dictate_done(&phone_window, NULL, "Speech recognition permission denied");
+                });
+            }];
+        } else {
+            phone_dictate_done(&phone_window, NULL, "Speech recognition permission denied");
+        }
+    });
+}
+
+void phone_dictate_stop(gui_wl *w)
+{
+    (void)w;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!dict_active) {
+            dict_gen++;
+            ios_dictate_cleanup();
+            phone_dictate_state(&phone_window, 0);
+            return;
+        }
+        uint64_t gen = dict_gen;
+        phone_dictate_state(&phone_window, 2);
+        if (dict_engine) {
+            if (dict_engine.isRunning) [dict_engine stop];
+            [dict_engine.inputNode removeTapOnBus:0];
+            dict_engine = nil;
+        }
+        if (dict_req) [dict_req endAudio];
+        [[AVAudioSession sharedInstance] setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if (gen != dict_gen || !dict_active) return;
+            NSString *text = [dict_best stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            ios_dictate_cleanup();
+            if (text.length > 0) phone_dictate_done(&phone_window, text.UTF8String, NULL);
+            else phone_dictate_done(&phone_window, NULL, "No speech detected");
+        });
+    });
+}
+
+void phone_dictate_cancel(gui_wl *w)
+{
+    (void)w;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        dict_gen++;
+        ios_dictate_cleanup();
+        phone_dictate_state(&phone_window, 0);
+    });
+}
+
 static void *run_app(void *arg)
 {
     (void)arg;
@@ -378,6 +566,7 @@ static void *run_app(void *arg)
 - (void)sceneWillResignActive:(UIScene *)scene
 {
     (void)scene;
+    if (dict_active) phone_dictate_cancel(&phone_window);
     phone_window.focused = 0;
     phone_event(&phone_window, GUI_WL_FOCUS, 0, 0u, 0.0f, 0.0f, NULL);
 }

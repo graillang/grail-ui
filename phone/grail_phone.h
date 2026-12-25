@@ -49,6 +49,12 @@ void phone_wake(gui_wl *w);
  * read, or NULL. */
 void phone_pick(gui_wl *w);
 void phone_picked(gui_wl *w, const char *path);
+/* The platform: native speech recognition (SpeechRecognizer on Android, SFSpeechRecognizer on iOS). */
+void phone_dictate_start(gui_wl *w);
+void phone_dictate_stop(gui_wl *w);
+void phone_dictate_cancel(gui_wl *w);
+void phone_dictate_state(gui_wl *w, int state);
+void phone_dictate_done(gui_wl *w, const char *text, const char *err);
 
 void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text);
 void phone_down(gui_wl *w, float x, float y, uint64_t at_ns);

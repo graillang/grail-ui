@@ -360,5 +360,95 @@ void phone_picked(gui_wl *w, const char *path)
     phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL); /* so the UI looks */
 }
 
+/* Native phone voice dictation state.
+ * dict_state: 0 = idle, 1 = listening, 2 = transcribing, 3 = done (text), -1 = error (message). */
+static char dict_buf[8192];
+static int dict_state = 0;
+
+static void copy_dict_buf(const char *src)
+{
+    size_t n = src ? strlen(src) : 0;
+    if (n >= sizeof(dict_buf)) {
+        n = sizeof(dict_buf) - 1;
+        while (n > 0 && ((unsigned char)src[n] & 0xc0u) == 0x80u) n--;
+    }
+    if (n) memcpy(dict_buf, src, n);
+    dict_buf[n] = 0;
+}
+
+int gui_wl_dictate_start(gui_wl *w)
+{
+    pthread_mutex_lock(&queue_lock);
+    dict_state = 1;
+    dict_buf[0] = 0;
+    pthread_mutex_unlock(&queue_lock);
+    phone_dictate_start(w);
+    return 0;
+}
+
+void gui_wl_dictate_stop(gui_wl *w)
+{
+    pthread_mutex_lock(&queue_lock);
+    if (dict_state == 1) dict_state = 2;
+    pthread_mutex_unlock(&queue_lock);
+    phone_dictate_stop(w);
+}
+
+void gui_wl_dictate_cancel(gui_wl *w)
+{
+    pthread_mutex_lock(&queue_lock);
+    dict_state = 0;
+    dict_buf[0] = 0;
+    pthread_mutex_unlock(&queue_lock);
+    phone_dictate_cancel(w);
+}
+
+int gui_wl_dictate_poll(gui_wl *w, char *out, size_t cap)
+{
+    int state;
+    (void)w;
+    pthread_mutex_lock(&queue_lock);
+    state = dict_state;
+    if (state == 3 || state == -1) {
+        if (out && cap) {
+            size_t n = strlen(dict_buf);
+            if (n >= cap) {
+                n = cap - 1;
+                while (n > 0 && ((unsigned char)dict_buf[n] & 0xc0u) == 0x80u) n--;
+            }
+            if (n) memcpy(out, dict_buf, n);
+            out[n] = 0;
+        }
+        dict_state = 0;
+        dict_buf[0] = 0;
+    } else if (out && cap) {
+        out[0] = 0;
+    }
+    pthread_mutex_unlock(&queue_lock);
+    return state;
+}
+
+void phone_dictate_state(gui_wl *w, int state)
+{
+    pthread_mutex_lock(&queue_lock);
+    if (state >= 0 && state <= 2) dict_state = state;
+    pthread_mutex_unlock(&queue_lock);
+    phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+}
+
+void phone_dictate_done(gui_wl *w, const char *text, const char *err)
+{
+    pthread_mutex_lock(&queue_lock);
+    if (text && text[0]) {
+        copy_dict_buf(text);
+        dict_state = 3;
+    } else {
+        copy_dict_buf((err && err[0]) ? err : "No speech detected");
+        dict_state = -1;
+    }
+    pthread_mutex_unlock(&queue_lock);
+    phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+}
+
 uint64_t gui_wl_exe_stamp(void) { return 0; }
 void gui_wl_reexec(const char *path) { (void)path; }

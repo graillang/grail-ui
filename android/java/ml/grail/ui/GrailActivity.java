@@ -1,5 +1,6 @@
 package ml.grail.ui;
 
+import android.Manifest;
 import android.app.NativeActivity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
@@ -11,6 +12,11 @@ import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
@@ -26,6 +32,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.ArrayList;
 
 /**
  * A native activity with a text field for the keyboard: autocorrection, gestures, voice and
@@ -35,8 +42,16 @@ import java.io.OutputStream;
  */
 public class GrailActivity extends NativeActivity {
     private static final int PICK = 1;
+    private static final int REQ_AUDIO = 2;
 
     private Field field;
+    private SpeechRecognizer recognizer;
+    private boolean pendingDictate;
+    private boolean dictating;
+    private boolean stoppingDictate;
+    private String lastPartial = "";
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable stopTimeout;
 
     private static native void edit(int backspaces, String text);
 
@@ -45,6 +60,10 @@ public class GrailActivity extends NativeActivity {
     private static native void link();
 
     private static native void picked(String path);
+
+    private static native void dictateState(int state);
+
+    private static native void dictated(String text, String error);
 
     @Override
     protected void onCreate(Bundle state) {
@@ -134,6 +153,216 @@ public class GrailActivity extends NativeActivity {
     /** Called by native code when the caret moved or the text changed other than by typing. */
     public void forget() {
         runOnUiThread(() -> field.forget());
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (dictating || pendingDictate) {
+            pendingDictate = false;
+            teardownDictate();
+            dictateState(0);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        pendingDictate = false;
+        teardownDictate();
+        super.onDestroy();
+    }
+
+    /** Called by native code: starts voice dictation using Android's SpeechRecognizer. */
+    public void dictateStart() {
+        runOnUiThread(() -> {
+            cancelStopTimeout();
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                pendingDictate = true;
+                dictateState(1);
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO);
+                return;
+            }
+            beginDictate();
+        });
+    }
+
+    /** Called by native code: stops listening and flushes final transcription. */
+    public void dictateStop() {
+        runOnUiThread(() -> {
+            pendingDictate = false;
+            if (!dictating || recognizer == null) {
+                String fallback = lastPartial.trim();
+                teardownDictate();
+                if (!fallback.isEmpty()) dictated(fallback, null);
+                else dictateState(0);
+                return;
+            }
+            stoppingDictate = true;
+            dictateState(2);
+            try {
+                recognizer.stopListening();
+            } catch (RuntimeException e) {
+                String fallback = lastPartial.trim();
+                teardownDictate();
+                dictated(fallback.isEmpty() ? null : fallback, fallback.isEmpty() ? "No speech detected" : null);
+                return;
+            }
+            cancelStopTimeout();
+            stopTimeout = () -> {
+                if (!dictating) return;
+                String fallback = lastPartial.trim();
+                teardownDictate();
+                dictated(fallback.isEmpty() ? null : fallback, fallback.isEmpty() ? "No speech detected" : null);
+            };
+            mainHandler.postDelayed(stopTimeout, 2500L);
+        });
+    }
+
+    /** Called by native code: cancels any in-progress dictation without inserting text. */
+    public void dictateCancel() {
+        runOnUiThread(() -> {
+            pendingDictate = false;
+            teardownDictate();
+            dictateState(0);
+        });
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_AUDIO || !pendingDictate) return;
+        pendingDictate = false;
+        boolean ok = grantResults != null && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (ok) beginDictate();
+        else dictated(null, "Microphone permission denied");
+    }
+
+    private void cancelStopTimeout() {
+        if (stopTimeout != null) {
+            mainHandler.removeCallbacks(stopTimeout);
+            stopTimeout = null;
+        }
+    }
+
+    private void teardownDictate() {
+        cancelStopTimeout();
+        dictating = false;
+        stoppingDictate = false;
+        lastPartial = "";
+        if (recognizer != null) {
+            try { recognizer.cancel(); } catch (RuntimeException ignored) {}
+            try { recognizer.destroy(); } catch (RuntimeException ignored) {}
+            recognizer = null;
+        }
+    }
+
+    private static String firstResult(Bundle bundle) {
+        if (bundle == null) return "";
+        ArrayList<String> list = bundle.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (list == null) return "";
+        for (String s : list) {
+            if (s != null && !s.trim().isEmpty()) return s.trim();
+        }
+        return "";
+    }
+
+    private void beginDictate() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            dictated(null, "Speech recognition unavailable on this device");
+            return;
+        }
+        teardownDictate();
+        dictating = true;
+        stoppingDictate = false;
+        lastPartial = "";
+        try {
+            recognizer = SpeechRecognizer.createSpeechRecognizer(this);
+        } catch (RuntimeException e) {
+            teardownDictate();
+            dictated(null, "Could not start speech recognizer");
+            return;
+        }
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {
+                if (dictating && !stoppingDictate) dictateState(1);
+            }
+            @Override public void onBeginningOfSpeech() {}
+            @Override public void onRmsChanged(float rmsdB) {}
+            @Override public void onBufferReceived(byte[] buffer) {}
+            @Override public void onEndOfSpeech() {
+                if (dictating) {
+                    stoppingDictate = true;
+                    dictateState(2);
+                }
+            }
+            @Override public void onPartialResults(Bundle partial) {
+                String s = firstResult(partial);
+                if (!s.isEmpty()) lastPartial = s;
+            }
+            @Override public void onResults(Bundle results) {
+                if (!dictating) return;
+                String s = firstResult(results);
+                if (s.isEmpty()) s = lastPartial.trim();
+                teardownDictate();
+                if (!s.isEmpty()) dictated(s, null);
+                else dictated(null, "No speech detected");
+            }
+            @Override public void onError(int error) {
+                if (!dictating) return;
+                String fallback = lastPartial.trim();
+                teardownDictate();
+                if (!fallback.isEmpty() && (error == SpeechRecognizer.ERROR_NO_MATCH
+                        || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                        || error == SpeechRecognizer.ERROR_CLIENT)) {
+                    dictated(fallback, null);
+                    return;
+                }
+                String msg;
+                switch (error) {
+                    case SpeechRecognizer.ERROR_NO_MATCH:
+                    case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                        msg = "No speech detected";
+                        break;
+                    case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                        msg = "Microphone permission denied";
+                        break;
+                    case SpeechRecognizer.ERROR_AUDIO:
+                        msg = "Microphone error";
+                        break;
+                    case SpeechRecognizer.ERROR_NETWORK:
+                    case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                        msg = "Speech recognition network error";
+                        break;
+                    case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                        msg = "Speech recognizer busy — try again";
+                        break;
+                    case SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED:
+                    case SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE:
+                        msg = "Speech language unavailable";
+                        break;
+                    default:
+                        msg = "Dictation failed (error " + error + ")";
+                        break;
+                }
+                dictated(null, msg);
+            }
+            @Override public void onEvent(int eventType, Bundle params) {}
+        });
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L);
+        try {
+            recognizer.startListening(intent);
+            dictateState(1);
+        } catch (RuntimeException e) {
+            teardownDictate();
+            dictated(null, "Could not start microphone");
+        }
     }
 
     private static final class Field extends View {
