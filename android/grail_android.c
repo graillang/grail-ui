@@ -4,6 +4,7 @@
  * it shares with iOS - events, gestures, waiting - is in phone/. */
 #include "grail_phone.h"
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <android/configuration.h>
 #include <android/log.h>
@@ -119,12 +120,31 @@ static int32_t on_input(struct android_app *app, AInputEvent *in)
         float x = (AMotionEvent_getX(in, 0) - w->inset[0]) / w->scale;
         float y = (AMotionEvent_getY(in, 0) - w->inset[1]) / w->scale;
         uint64_t at = (uint64_t)AMotionEvent_getEventTime(in);
+        size_t fingers = AMotionEvent_getPointerCount(in), h;
+        if (fingers >= 2) {
+            float x2 = (AMotionEvent_getX(in, 1) - w->inset[0]) / w->scale;
+            float y2 = (AMotionEvent_getY(in, 1) - w->inset[1]) / w->scale;
+            int phase = action == AMOTION_EVENT_ACTION_POINTER_DOWN ? (fingers == 2 ? 0 : 1) : action == AMOTION_EVENT_ACTION_MOVE ? 1 : 2;
+            phone_pinch(w, (x + x2) / 2.0f, (y + y2) / 2.0f, hypotf(x2 - x, y2 - y), phase);
+            return 1;
+        }
+        for (h = 0; action == AMOTION_EVENT_ACTION_MOVE && h < AMotionEvent_getHistorySize(in); ++h)
+            phone_history(w, (AMotionEvent_getHistoricalX(in, 0, h) - w->inset[0]) / w->scale,
+                          (AMotionEvent_getHistoricalY(in, 0, h) - w->inset[1]) / w->scale,
+                          (uint64_t)AMotionEvent_getHistoricalEventTime(in, h));
         if (action == AMOTION_EVENT_ACTION_DOWN) phone_down(w, x, y, at);
         else if (action == AMOTION_EVENT_ACTION_MOVE) phone_move(w, x, y, at, 0);
         else if (action == AMOTION_EVENT_ACTION_UP) phone_move(w, x, y, at, 1);
         else if (action == AMOTION_EVENT_ACTION_CANCEL) phone_cancel(w);
     }
     return 1;
+}
+
+static void smooth(ANativeWindow *surface)
+{
+    /* From API 30, past the level the libraries are linked at. */
+    int32_t (*rate)(ANativeWindow *, float, int8_t) = (int32_t (*)(ANativeWindow *, float, int8_t))dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    if (rate) rate(surface, 120.0f, 0);
 }
 
 static void on_command(struct android_app *app, int32_t command)
@@ -138,6 +158,9 @@ static void on_command(struct android_app *app, int32_t command)
     case APP_CMD_CONFIG_CHANGED:
     case APP_CMD_CONTENT_RECT_CHANGED:
         w->surface = app->window;
+        /* As smooth as the screen goes; nothing is drawn while nothing moves. */
+        if (w->surface && command == APP_CMD_INIT_WINDOW)
+            smooth(w->surface);
         phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
         break;
     case APP_CMD_TERM_WINDOW: /* the surface is gone once this returns: see gui_wl_surface */

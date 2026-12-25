@@ -104,3 +104,68 @@ impl Scalar {
         self.value
     }
 }
+
+// A finger-scrolled extent, as a phone's systems do it: exact under the finger, resisting past an
+// end, and springing back from there. Offsets are logical pixels with their fractions.
+pub const FINGER_DRAG: u8 = 1;
+pub const FINGER_FLING: u8 = 2;
+pub const FINGER_END: u8 = 3;
+
+$copy pub struct Rubber {
+    // How far the content is pulled past its end: down (positive) from the top, up from the bottom.
+    pub over: f64 = 0.0,
+    held: bool = false,
+    ticks: u64 = 0
+}
+
+impl Rubber {
+    $no_alloc pub fn active(&self) -> bool { self.over != 0.0 && !self.held }
+
+    // Takes what of a movement first undoes a pull; returns the rest.
+    $no_alloc pub fn give(&mut self, dy: f64, phase: u8, now: u64) -> f64 {
+        self.held = phase == FINGER_DRAG;
+        self.ticks = now;
+        if phase != FINGER_DRAG || self.over == 0.0 || (dy > 0.0) != (self.over > 0.0) { return dy; }
+        left := self.over.abs() - dy.abs();
+        if left > 0.0 { self.over = if self.over > 0.0 { left } else { -left }; return 0.0; }
+        self.over = 0.0;
+        if dy > 0.0 { -left } else { left }
+    }
+
+    // `excess` scrolled past the end. True when a fling should stop there.
+    $no_alloc pub fn pull(&mut self, excess: f64) -> bool {
+        if excess == 0.0 { return false; }
+        if self.held {
+            self.over -= excess * 0.55 * (1.0 - self.over.abs() / 260.0).max(0.05);
+            return false;
+        }
+        self.over -= (excess * 0.6).clamp(-28.0, 28.0);
+        true
+    }
+
+    $no_alloc pub fn relax(&mut self, now: u64) -> bool {
+        if !self.active() { return false; }
+        dt := (now.saturating_sub(self.ticks)).f64() / 1000000000.0;
+        self.ticks = now;
+        self.over *= (-dt.min(0.1) * 13.0).exp();
+        if self.over.abs() < 0.3 { self.over = 0.0; }
+        true
+    }
+}
+
+$no_alloc pub fn rubber() -> Rubber { Rubber { .. } }
+$no_alloc pub fn pane() -> Pane { Pane { .. } }
+
+$copy pub struct Pane { pub offset: f64 = 0.0, pub rubber: Rubber = Rubber { .. } }
+
+impl Pane {
+    // Moves within 0..max. True when a fling should stop at the end it met.
+    $no_alloc pub fn finger(&mut self, dy: f64, phase: u8, max: f64, now: u64) -> bool {
+        next := self.offset + self.rubber.give(dy, phase, now);
+        self.offset = next.clamp(0.0, max.max(0.0));
+        self.rubber.pull(next - self.offset)
+    }
+
+    // Where the content is drawn, up from its resting place.
+    $no_alloc pub fn shown(&self) -> f64 { self.offset - self.rubber.over }
+}

@@ -23,7 +23,9 @@ typedef enum gui_wl_event_kind {
     GUI_WL_POINTER_BUTTON = 8,  /* button (1=L,2=M,3=R), down, x, y, buttons */
     GUI_WL_POINTER_SCROLL = 9,  /* dx, dy, is_finger (1=trackpad, 0=wheel), is_stop */
     GUI_WL_POINTER_LEAVE = 10,
-    GUI_WL_DROP_FILE = 11       /* text = local file path from text/uri-list */
+    GUI_WL_DROP_FILE = 11,      /* text = local file path from text/uri-list */
+    GUI_WL_PINCH = 12           /* x, y between the fingers; code: bits of the float they spread by;
+                                 * flags bit 0 began, bit 1 ended. Phones only. */
 } gui_wl_event_kind;
 
 typedef enum gui_wl_mod {
@@ -117,6 +119,8 @@ float gui_wl_origin_x(const gui_wl *w);
 float gui_wl_origin_y(const gui_wl *w);
 /* What the system covers under the window, in pixels: painted, but nothing to touch goes there. */
 float gui_wl_below(const gui_wl *w);
+/* Ends a fling that has nowhere left to go. */
+void gui_wl_stop_scroll(gui_wl *w);
 /* Counts surfaces: a renderer made for an earlier one must be replaced. */
 uint32_t gui_wl_generation(const gui_wl *w);
 /* 1 once after the app returns from the background, when its connections are likely dead. */

@@ -8,6 +8,7 @@
 #include <time.h>
 
 #define SLOP 8.0f
+#define FLING_RATE 2.3582f /* ln 0.78 / ln 0.9, from Android\'s OverScroller */
 
 struct gui_wl phone_window;
 static pthread_mutex_t queue_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -21,21 +22,39 @@ uint64_t gui_wl_ticks_ns(void)
 
 void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text)
 {
-    gui_wl_event *e;
+    gui_wl_event *e = NULL;
     pthread_mutex_lock(&queue_lock);
-    if (w->count == PHONE_QUEUE) { /* drop the oldest */
-        w->head = (w->head + 1u) % PHONE_QUEUE;
-        --w->count;
+    /* What moved while the UI drew is one movement: a frame for each would fall behind the finger. */
+    if ((kind == GUI_WL_POINTER_SCROLL || kind == GUI_WL_PINCH) && w->count) {
+        gui_wl_event *last = &w->queue[(w->head + w->count - 1u) % PHONE_QUEUE];
+        if (last->kind == kind && last->flags == flags && !(flags & PHONE_ONCE)) e = last;
     }
-    e = &w->queue[(w->head + w->count++) % PHONE_QUEUE];
-    memset(e, 0, sizeof(*e));
-    e->kind = kind;
-    e->code = code;
-    e->flags = flags;
-    e->x = x;
-    e->y = y;
+    if (e && kind == GUI_WL_POINTER_SCROLL) {
+        e->x += x;
+        e->y += y;
+    } else if (e) {
+        float was, by;
+        memcpy(&was, &e->code, sizeof(was));
+        memcpy(&by, &code, sizeof(by));
+        was *= by;
+        memcpy(&e->code, &was, sizeof(was));
+        e->x = x;
+        e->y = y;
+    } else {
+        if (w->count == PHONE_QUEUE) { /* drop the oldest */
+            w->head = (w->head + 1u) % PHONE_QUEUE;
+            --w->count;
+        }
+        e = &w->queue[(w->head + w->count++) % PHONE_QUEUE];
+        memset(e, 0, sizeof(*e));
+        e->kind = kind;
+        e->code = code;
+        e->flags = flags;
+        e->x = x;
+        e->y = y;
+        if (text) snprintf(e->text, sizeof(e->text), "%s", text);
+    }
     e->timestamp_ns = gui_wl_ticks_ns();
-    if (text) snprintf(e->text, sizeof(e->text), "%s", text);
     pthread_mutex_unlock(&queue_lock);
     phone_wake(w);
 }
@@ -56,9 +75,42 @@ static int take(gui_wl *w, gui_wl_event *out, int remove)
     return had;
 }
 
-static void scroll(gui_wl *w, float dy, int stop)
+/* Finger scrolling, in logical pixels: PHONE_DRAG while the finger is down, PHONE_END once it is over. */
+static void scroll(gui_wl *w, float dx, float dy, uint32_t phase)
 {
-    phone_event(w, GUI_WL_POINTER_SCROLL, 0, (1u << 2) | (stop ? 1u << 3 : 0u), 0.0f, dy, NULL);
+    phone_event(w, GUI_WL_POINTER_SCROLL, 0, (1u << 2) | phase, dx, dy, NULL);
+}
+
+static void sample(gui_wl *w, float x, float y, uint64_t at)
+{
+    uint32_t i = w->samples++ % PHONE_SAMPLES;
+    w->sample[i].x = x;
+    w->sample[i].y = y;
+    w->sample[i].at = at;
+}
+
+/* The speed at the end of a drag: the line through its last moments, as the systems fit one. */
+static void release_speed(const gui_wl *w, uint64_t now, float *vx, float *vy)
+{
+    uint32_t n = w->samples < PHONE_SAMPLES ? w->samples : PHONE_SAMPLES, i, used = 0;
+    double t = 0, x = 0, y = 0, tt = 0, tx = 0, ty = 0, d;
+    uint64_t newest = 0;
+    *vx = *vy = 0.0f;
+    for (i = 0; i < n; ++i)
+        if (w->sample[i].at > newest) newest = w->sample[i].at;
+    if (now > newest + 40000000ull) return; /* it rested before it lifted */
+    for (i = 0; i < n; ++i) {
+        double s;
+        if (w->sample[i].at + 80000000ull < newest) continue;
+        s = -(double)(newest - w->sample[i].at) / 1e9;
+        t += s; x += w->sample[i].x; y += w->sample[i].y;
+        tt += s * s; tx += s * w->sample[i].x; ty += s * w->sample[i].y;
+        ++used;
+    }
+    d = used * tt - t * t;
+    if (used < 2 || d < 1e-9) return;
+    *vx = (float)-((used * tx - t * x) / d);
+    *vy = (float)-((used * ty - t * y) / d);
 }
 
 void phone_down(gui_wl *w, float x, float y, uint64_t at)
@@ -67,58 +119,110 @@ void phone_down(gui_wl *w, float x, float y, uint64_t at)
     w->y = w->down_y = y;
     w->pressed = 1;
     w->scrolling = 0;
-    w->velocity = 0.0f;
-    w->moved_ns = at;
+    w->caught = w->fling_s > 0.0f; /* a touch that stops a fling is no tap */
+    w->fling_s = 0.0f;
+    w->samples = 0;
+    sample(w, x, y, at);
     phone_event(w, GUI_WL_POINTER_MOVE, 0, 0, x, y, NULL);
+}
+
+void phone_history(gui_wl *w, float x, float y, uint64_t at)
+{
+    if (w->pressed) sample(w, x, y, at);
 }
 
 /* The system merges moves while the UI draws, so the release can carry travel too. */
 void phone_move(gui_wl *w, float x, float y, uint64_t at, int up)
 {
-    float dy = w->y - y;
+    float far = hypotf(x - w->down_x, y - w->down_y);
     if (!w->pressed) return;
-    if (w->scrolling || hypotf(x - w->down_x, y - w->down_y) >= SLOP) {
+    if (!up || x != w->x || y != w->y) sample(w, x, y, at);
+    if (!w->scrolling && far >= SLOP) {
+        /* The slack is not made up for: that would be a jump. */
         w->scrolling = 1;
-        if (dy != 0.0f && at > w->moved_ns) {
-            float v = dy * 1e9f / (float)(at - w->moved_ns);
-            w->velocity = w->velocity == 0.0f ? v : 0.6f * v + 0.4f * w->velocity;
-            w->moved_ns = at;
-        }
+        w->x = w->down_x + (x - w->down_x) * SLOP / far;
+        w->y = w->down_y + (y - w->down_y) * SLOP / far;
+    }
+    if (w->scrolling) {
+        float dx = w->x - x, dy = w->y - y;
         w->x = x;
         w->y = y;
-        if (dy != 0.0f) scroll(w, dy, 0);
+        if (dx != 0.0f || dy != 0.0f) scroll(w, dx, dy, PHONE_DRAG);
     }
     if (!up) return;
-    if (!w->scrolling) {
+    w->pressed = 0;
+    if (w->scrolling) {
+        float vx, vy, speed;
+        release_speed(w, at, &vx, &vy);
+        /* A mostly vertical flick is a vertical one. */
+        if (fabsf(vy) > 2.0f * fabsf(vx)) vx = 0.0f;
+        speed = hypotf(vx, vy);
+        if (speed > 8000.0f) { vx *= 8000.0f / speed; vy *= 8000.0f / speed; speed = 8000.0f; }
+        if (speed < 50.0f) {
+            scroll(w, 0.0f, 0.0f, PHONE_END);
+        } else {
+#if defined(__APPLE__)
+            w->fling_s = 0.4995f * logf(speed / 10.0f); /* until it is down to 10 px/s */
+            if (w->fling_s < 0.05f) w->fling_s = 0.05f;
+            w->fling_x = vx * 0.4995f;
+            w->fling_y = vy * 0.4995f;
+#else
+            w->fling_s = FLING_RATE * 0.35f * powf(speed / 2223.9f, 1.0f / (FLING_RATE - 1.0f));
+            w->fling_x = vx * w->fling_s / FLING_RATE;
+            w->fling_y = vy * w->fling_s / FLING_RATE;
+#endif
+            w->fling_done = 0.0f;
+            w->fling_ns = gui_wl_ticks_ns();
+        }
+    } else if (w->caught) {
+        scroll(w, 0.0f, 0.0f, PHONE_END);
+    } else {
         phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 1u, w->x, w->y, NULL);
         phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 0u, w->x, w->y, NULL);
-    } else if (at - w->moved_ns > 80000000ull || fabsf(w->velocity) < 40.0f) {
-        w->velocity = 0.0f; /* the finger rested before it lifted */
-        scroll(w, 0.0f, 1);
     }
-    w->moved_ns = gui_wl_ticks_ns();
-    w->pressed = 0;
     phone_wake(w);
 }
 
 void phone_cancel(gui_wl *w)
 {
+    if (w->pressed && w->scrolling) scroll(w, 0.0f, 0.0f, PHONE_END);
     w->pressed = 0;
-    w->velocity = 0.0f;
+    w->fling_s = 0.0f;
 }
 
-/* A released drag keeps scrolling, slowing by 1/e about every 325 ms. */
+/* Two fingers: the point between them and how far apart they are. `phase` 0 puts the second one
+ * down, 1 moves, 2 lifts either. What one finger was doing ends. */
+void phone_pinch(gui_wl *w, float x, float y, float apart, int phase)
+{
+    float by = 1.0f;
+    uint32_t code;
+    if (phase == 0) phone_cancel(w);
+    else if (w->apart <= 0.0f) return;
+    if (phase == 1 && apart > 1.0f) by = apart / w->apart;
+    memcpy(&code, &by, sizeof(code));
+    phone_event(w, GUI_WL_PINCH, code, phase == 0 ? PHONE_ONCE | 1u : phase == 2 ? PHONE_ONCE | 2u : 0u, x, y, NULL);
+    w->apart = phase == 2 ? 0.0f : apart > 1.0f ? apart : 1.0f;
+}
+
+void gui_wl_stop_scroll(gui_wl *w) { w->fling_s = 0.0f; }
+
+/* A released drag goes on along its system's own curve. */
 static void fling(gui_wl *w)
 {
-    uint64_t now = gui_wl_ticks_ns();
-    float seconds = (float)(now - w->moved_ns) / 1e9f;
-    if (w->pressed || w->velocity == 0.0f || seconds < 0.004f) return;
-    w->moved_ns = now;
-    scroll(w, w->velocity * seconds, 0);
-    w->velocity *= expf(-seconds / 0.325f);
-    if (fabsf(w->velocity) < 20.0f) {
-        w->velocity = 0.0f;
-        scroll(w, 0.0f, 1);
+    float t, at;
+    if (w->pressed || w->fling_s <= 0.0f) return;
+    t = (float)(gui_wl_ticks_ns() - w->fling_ns) / 1e9f;
+    if (t < 0.002f) return;
+#if defined(__APPLE__)
+    at = 1.0f - expf(-(t < w->fling_s ? t : w->fling_s) / 0.4995f);
+#else
+    at = t < w->fling_s ? 1.0f - powf(1.0f - t / w->fling_s, FLING_RATE) : 1.0f;
+#endif
+    if (at > w->fling_done) scroll(w, w->fling_x * (at - w->fling_done), w->fling_y * (at - w->fling_done), 0u);
+    w->fling_done = at;
+    if (t >= w->fling_s) {
+        w->fling_s = 0.0f;
+        scroll(w, 0.0f, 0.0f, PHONE_END);
     }
 }
 
@@ -168,7 +272,7 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         int left;
         fling(w);
         if (take(w, out, 1)) {
-            w->taken_ns = gui_wl_ticks_ns();
+            if (out->kind == GUI_WL_TEXT || out->kind == GUI_WL_KEY) w->taken_ns = gui_wl_ticks_ns();
             if (out->kind == GUI_WL_TEXT) memcpy(w->last_text, out->text, sizeof(w->last_text));
             return 1;
         }
@@ -176,7 +280,7 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         now = gui_wl_ticks_ns();
         if (timeout_ms >= 0 && now >= end) return 0;
         left = timeout_ms < 0 ? -1 : (int)((end - now + 999999ull) / 1000000ull);
-        if (w->velocity != 0.0f && !w->pressed && (left < 0 || left > 8)) left = 8;
+        if (w->fling_s > 0.0f && !w->pressed && (left < 0 || left > 2)) left = 2;
         phone_pump(w, left);
         if (!w->surface && !w->closed) return gui_wl_wait_event(w, out, timeout_ms);
     }

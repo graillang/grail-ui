@@ -11,6 +11,11 @@
 #include <stdint.h>
 
 #define PHONE_QUEUE 1024u
+#define PHONE_SAMPLES 24u
+/* Flags of a finger's GUI_WL_POINTER_SCROLL, and of events that never merge with the one before. */
+#define PHONE_END (1u << 3)
+#define PHONE_DRAG (1u << 4)
+#define PHONE_ONCE (1u << 8)
 
 struct gui_wl {
     void *platform;
@@ -21,9 +26,12 @@ struct gui_wl {
     int focused, closed, resumed, text_input;
     /* The gesture. */
     float x, y, down_x, down_y; /* logical */
-    int pressed, scrolling;
-    uint64_t moved_ns;          /* the last drag sample, and its speed in logical px/s */
-    float velocity;
+    int pressed, scrolling, caught;
+    struct { float x, y; uint64_t at; } sample[PHONE_SAMPLES];
+    uint32_t samples;
+    float fling_s, fling_x, fling_y, fling_done; /* how long, how far, the part travelled */
+    uint64_t fling_ns;
+    float apart;                /* a pinch's fingers; 0 without one */
     /* The queue. */
     gui_wl_event queue[PHONE_QUEUE];
     uint32_t head, count;
@@ -45,7 +53,10 @@ void phone_picked(gui_wl *w, const char *path);
 void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text);
 void phone_down(gui_wl *w, float x, float y, uint64_t at_ns);
 void phone_move(gui_wl *w, float x, float y, uint64_t at_ns, int up);
+/* A position the system batched into the next move. */
+void phone_history(gui_wl *w, float x, float y, uint64_t at_ns);
 void phone_cancel(gui_wl *w);
+void phone_pinch(gui_wl *w, float x, float y, float apart, int phase);
 /* A text field's edit: remove this many characters before the caret, then insert. */
 void phone_edit(gui_wl *w, int backspaces, const char *utf8);
 /* A key as a USB HID scancode, pressed and released. */

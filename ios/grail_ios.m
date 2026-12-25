@@ -108,7 +108,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
 @interface GrailView : UIView
 @property(nonatomic, strong) GrailField *field;
 @property(nonatomic) CGFloat keyboard;
-@property(nonatomic, strong) UITouch *finger;
+@property(nonatomic, strong) UITouch *finger, *second;
 @end
 
 @implementation GrailView
@@ -165,34 +165,68 @@ void phone_pump(gui_wl *w, int timeout_ms)
     else phone_move(w, x, y, at, phase == 2);
 }
 
+- (void)pinch:(int)phase
+{
+    gui_wl *w = &phone_window;
+    CGPoint a = [self.finger locationInView:self], b = [self.second locationInView:self];
+    phone_pinch(w, (float)(a.x + b.x) / 2.0f - w->inset[0] / w->scale, (float)(a.y + b.y) / 2.0f - w->inset[1] / w->scale,
+                (float)hypot(a.x - b.x, a.y - b.y), phase);
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
     (void)event;
-    if (self.finger) return;
-    self.finger = touches.anyObject;
-    [self touch:self.finger phase:0];
+    for (UITouch *touch in touches) {
+        if (!self.finger) {
+            self.finger = touch;
+            [self touch:touch phase:0];
+        } else if (!self.second) {
+            self.second = touch;
+            [self pinch:0];
+        }
+    }
 }
 
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
-    (void)event;
-    if (self.finger && [touches containsObject:self.finger]) [self touch:self.finger phase:1];
+    if (self.second) {
+        if ([touches containsObject:self.finger] || [touches containsObject:self.second]) [self pinch:1];
+        return;
+    }
+    if (!self.finger || ![touches containsObject:self.finger]) return;
+    for (UITouch *part in [event coalescedTouchesForTouch:self.finger]) {
+        gui_wl *w = &phone_window;
+        CGPoint p = [part locationInView:self];
+        phone_history(w, (float)p.x - w->inset[0] / w->scale, (float)p.y - w->inset[1] / w->scale, (uint64_t)(part.timestamp * 1e9));
+    }
+    [self touch:self.finger phase:1];
+}
+
+/* After a pinch the finger left behind does nothing: phone_pinch let go of it. */
+- (void)lift:(NSSet<UITouch *> *)touches cancelled:(BOOL)cancelled
+{
+    if (self.second && ([touches containsObject:self.second] || [touches containsObject:self.finger])) {
+        [self pinch:2];
+        if ([touches containsObject:self.finger]) self.finger = [touches containsObject:self.second] ? nil : self.second;
+        self.second = nil;
+        return;
+    }
+    if (!self.finger || ![touches containsObject:self.finger]) return;
+    if (cancelled) phone_cancel(&phone_window);
+    else [self touch:self.finger phase:2];
+    self.finger = nil;
 }
 
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
     (void)event;
-    if (!self.finger || ![touches containsObject:self.finger]) return;
-    [self touch:self.finger phase:2];
-    self.finger = nil;
+    [self lift:touches cancelled:NO];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
 {
     (void)event;
-    if (!self.finger || ![touches containsObject:self.finger]) return;
-    phone_cancel(&phone_window);
-    self.finger = nil;
+    [self lift:touches cancelled:YES];
 }
 @end
 
@@ -203,6 +237,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
 - (void)loadView
 {
     GrailView *view = [[GrailView alloc] init];
+    view.multipleTouchEnabled = YES;
     view.backgroundColor = [UIColor colorWithRed:0x12 / 255.0 green:0x0f / 255.0 blue:0x10 / 255.0 alpha:1];
     view.opaque = YES;
     view.field = [[GrailField alloc] init];

@@ -35,3 +35,13 @@ $no_alloc pub fn hit(v: View, x: i64, y: i64) -> u64? {
     if slot >= v.end - v.first { return None; }
     Some(v.first + slot)
 }
+
+// Rows under a finger: `offset` pixels of the list are above `bounds`, so its first and last rows
+// may show in part. Draw with the bounds as the clip.
+$no_alloc pub fn scrolled(bounds: ui_geometry::Rect, height: i64, count: u64, offset: i64) -> View {
+    if bounds.w <= 0 || bounds.h <= 0 || height <= 0 || count == 0 { return View { bounds, height, first: 0, end: 0 }; }
+    first := (offset.max(0) / height).u64().min(count - 1);
+    top := bounds.y + first.i64() * height - offset;
+    end := (first + ((bounds.y + bounds.h - top).max(0) / height).u64() + 1).min(count);
+    View { bounds: ui_geometry::Rect { x: bounds.x, y: top, w: bounds.w, h: bounds.y + bounds.h - top }, height, first, end }
+}
