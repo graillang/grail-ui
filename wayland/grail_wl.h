@@ -137,6 +137,12 @@ int gui_wl_dictate_start(gui_wl *w);
 void gui_wl_dictate_stop(gui_wl *w);
 void gui_wl_dictate_cancel(gui_wl *w);
 int gui_wl_dictate_poll(gui_wl *w, char *out, size_t cap);
+/* Push notification token: returns provider (1 = APNs, 2 = FCM, 0 = none) and writes UTF-8 token. */
+int gui_wl_push_token(gui_wl *w, char *out, size_t cap);
+/* Hardware-backed secret storage (iOS Keychain / Android Keystore AES-256-GCM, excluded from backup). */
+int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t len);
+int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap);
+int gui_wl_secret_del(gui_wl *w, const char *key);
 #endif
 
 #if defined(_WIN32)

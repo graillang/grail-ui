@@ -34,8 +34,16 @@ import android.view.inputmethod.InputMethodManager;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.security.KeyStore;
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 import java.util.ArrayList;
 
 /**
@@ -73,6 +81,94 @@ public class GrailActivity extends NativeActivity {
     private static native void dictateState(int state);
 
     private static native void dictated(String text, String error);
+
+    private static native void pushToken(String token);
+
+    public static void reportPushToken(String token) {
+        if (token != null && !token.isEmpty()) pushToken(token);
+    }
+
+    private static final String KEYSTORE_ALIAS = "ml.borg.master_key";
+
+    private SecretKey masterKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(KEYSTORE_ALIAS)) {
+            return (SecretKey) ks.getKey(KEYSTORE_ALIAS, null);
+        }
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return kg.generateKey();
+    }
+
+    private File secretFile(String key) {
+        File dir = new File(getNoBackupFilesDir(), "secrets");
+        if (!dir.exists()) dir.mkdirs();
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+                safe.append(c);
+            } else {
+                safe.append('_');
+            }
+        }
+        return new File(dir, safe.toString() + ".enc");
+    }
+
+    public boolean secretSet(String key, byte[] data) {
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, masterKey());
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(data);
+            File f = secretFile(key);
+            File tmp = new File(f.getParentFile(), f.getName() + ".tmp");
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(iv.length);
+                out.write(iv);
+                out.write(ct);
+            }
+            return tmp.renameTo(f);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    public byte[] secretGet(String key) {
+        try {
+            File f = secretFile(key);
+            if (!f.isFile()) return null;
+            byte[] raw = new byte[(int) f.length()];
+            try (FileInputStream in = new FileInputStream(f)) {
+                int off = 0;
+                while (off < raw.length) {
+                    int n = in.read(raw, off, raw.length - off);
+                    if (n <= 0) break;
+                    off += n;
+                }
+            }
+            if (raw.length < 2) return null;
+            int ivLen = raw[0] & 0xff;
+            if (ivLen < 12 || 1 + ivLen >= raw.length) return null;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, masterKey(), new GCMParameterSpec(128, raw, 1, ivLen));
+            return cipher.doFinal(raw, 1 + ivLen, raw.length - 1 - ivLen);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public boolean secretDel(String key) {
+        File f = secretFile(key);
+        return !f.exists() || f.delete();
+    }
 
     @Override
     protected void onCreate(Bundle state) {

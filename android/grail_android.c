@@ -354,6 +354,16 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_dictateState(JNIEnv *env, 
     phone_dictate_state(&phone_window, (int)state);
 }
 
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_pushToken(JNIEnv *env, jclass c, jstring token)
+{
+    const char *utf = token ? (*env)->GetStringUTFChars(env, token, NULL) : NULL;
+    (void)c;
+    if (utf) {
+        phone_push_token(&phone_window, 2, utf);
+        (*env)->ReleaseStringUTFChars(env, token, utf);
+    }
+}
+
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_dictated(JNIEnv *env, jclass c, jstring text, jstring err)
 {
     char tbuf[8192];
@@ -504,6 +514,74 @@ static void keep_stderr(const char *dir)
     dup2(fd, STDERR_FILENO);
     close(fd);
     setvbuf(stderr, NULL, _IOLBF, 0);
+}
+
+int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t len)
+{
+    JNIEnv *env = env_of(w);
+    int ok = -1;
+    if (!key || !key[0] || (!data && len > 0)) return -1;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
+    {
+        jobject activity = app_of(w)->activity->clazz;
+        jclass ac = (*env)->GetObjectClass(env, activity);
+        jmethodID m = (*env)->GetMethodID(env, ac, "secretSet", "(Ljava/lang/String;[B)Z");
+        jbyteArray arr = (*env)->NewByteArray(env, (jsize)len);
+        if (arr && len > 0) (*env)->SetByteArrayRegion(env, arr, 0, (jsize)len, (const jbyte *)data);
+        if (m && arr && !threw(env)) {
+            jboolean res = (*env)->CallBooleanMethod(env, activity, m, (*env)->NewStringUTF(env, key), arr);
+            if (!threw(env) && res) ok = 0;
+        }
+        threw(env);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return ok;
+}
+
+int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
+{
+    JNIEnv *env = env_of(w);
+    int got = -1;
+    if (!key || !key[0] || !out || !cap) return -1;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
+    {
+        jobject activity = app_of(w)->activity->clazz;
+        jclass ac = (*env)->GetObjectClass(env, activity);
+        jmethodID m = (*env)->GetMethodID(env, ac, "secretGet", "(Ljava/lang/String;)[B");
+        if (m && !threw(env)) {
+            jbyteArray arr = (jbyteArray)(*env)->CallObjectMethod(env, activity, m, (*env)->NewStringUTF(env, key));
+            if (!threw(env) && arr) {
+                jsize n = (*env)->GetArrayLength(env, arr);
+                if (n >= 0 && (size_t)n <= cap) {
+                    if (n > 0) (*env)->GetByteArrayRegion(env, arr, 0, n, (jbyte *)out);
+                    got = (int)n;
+                }
+            }
+        }
+        threw(env);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return got;
+}
+
+int gui_wl_secret_del(gui_wl *w, const char *key)
+{
+    JNIEnv *env = env_of(w);
+    int ok = -1;
+    if (!key || !key[0]) return -1;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
+    {
+        jobject activity = app_of(w)->activity->clazz;
+        jclass ac = (*env)->GetObjectClass(env, activity);
+        jmethodID m = (*env)->GetMethodID(env, ac, "secretDel", "(Ljava/lang/String;)Z");
+        if (m && !threw(env)) {
+            jboolean res = (*env)->CallBooleanMethod(env, activity, m, (*env)->NewStringUTF(env, key));
+            if (!threw(env) && res) ok = 0;
+        }
+        threw(env);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+    return ok;
 }
 
 void android_main(struct android_app *app)

@@ -455,5 +455,42 @@ void phone_dictate_done(gui_wl *w, const char *text, const char *err)
     phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
 }
 
+static int push_provider;
+static char push_token_buf[512];
+
+void phone_push_token(gui_wl *w, int provider, const char *token)
+{
+    size_t n;
+    if (!token || !token[0]) return;
+    n = strlen(token);
+    if (n >= sizeof(push_token_buf)) return;
+    pthread_mutex_lock(&queue_lock);
+    push_provider = provider;
+    memcpy(push_token_buf, token, n + 1);
+    pthread_mutex_unlock(&queue_lock);
+    phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+}
+
+int gui_wl_push_token(gui_wl *w, char *out, size_t cap)
+{
+    int p;
+    (void)w;
+    pthread_mutex_lock(&queue_lock);
+    p = push_provider;
+    if (p > 0 && push_token_buf[0] && out && cap) {
+        size_t n = strlen(push_token_buf);
+        if (n < cap) {
+            memcpy(out, push_token_buf, n + 1);
+        } else {
+            out[0] = 0;
+            p = 0;
+        }
+    } else if (out && cap) {
+        out[0] = 0;
+    }
+    pthread_mutex_unlock(&queue_lock);
+    return p;
+}
+
 uint64_t gui_wl_exe_stamp(void) { return 0; }
 void gui_wl_reexec(const char *path) { (void)path; }

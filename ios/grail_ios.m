@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Network/Network.h>
 #import <PhotosUI/PhotosUI.h>
+#import <Security/Security.h>
 #import <Speech/Speech.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
@@ -595,6 +596,23 @@ static void *run_app(void *arg)
 @end
 
 @implementation GrailApp
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
+{
+    (void)launchOptions;
+    [application registerForRemoteNotifications];
+    return YES;
+}
+
+- (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken
+{
+    const uint8_t *bytes = (const uint8_t *)deviceToken.bytes;
+    NSMutableString *hex = [NSMutableString stringWithCapacity:deviceToken.length * 2];
+    (void)application;
+    for (NSUInteger i = 0; i < deviceToken.length; i++)
+        [hex appendFormat:@"%02x", bytes[i]];
+    phone_push_token(&phone_window, 1, hex.UTF8String);
+}
+
 - (UISceneConfiguration *)application:(UIApplication *)application
     configurationForConnectingSceneSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options
 {
@@ -673,6 +691,59 @@ int gui_wl_open_url(gui_wl *w, const char *url)
     if (!to) return -1;
     dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:to options:@{} completionHandler:nil]; });
     return 0;
+}
+
+int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t len)
+{
+    (void)w;
+    if (!key || !key[0] || (!data && len > 0)) return -1;
+    NSString *acct = @(key);
+    NSDictionary *q = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"ml.borg.secrets",
+        (__bridge id)kSecAttrAccount: acct,
+    };
+    SecItemDelete((__bridge CFDictionaryRef)q);
+    NSDictionary *item = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"ml.borg.secrets",
+        (__bridge id)kSecAttrAccount: acct,
+        (__bridge id)kSecValueData: [NSData dataWithBytes:data length:len],
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    };
+    return SecItemAdd((__bridge CFDictionaryRef)item, NULL) == errSecSuccess ? 0 : -1;
+}
+
+int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
+{
+    CFTypeRef res = NULL;
+    (void)w;
+    if (!key || !key[0] || !out || !cap) return -1;
+    NSDictionary *q = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"ml.borg.secrets",
+        (__bridge id)kSecAttrAccount: @(key),
+        (__bridge id)kSecReturnData: @YES,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+    };
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &res) != errSecSuccess || !res) return -1;
+    NSData *data = CFBridgingRelease(res);
+    if (![data isKindOfClass:[NSData class]] || data.length > cap) return -1;
+    if (data.length > 0) memcpy(out, data.bytes, data.length);
+    return (int)data.length;
+}
+
+int gui_wl_secret_del(gui_wl *w, const char *key)
+{
+    (void)w;
+    if (!key || !key[0]) return -1;
+    NSDictionary *q = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: @"ml.borg.secrets",
+        (__bridge id)kSecAttrAccount: @(key),
+    };
+    OSStatus st = SecItemDelete((__bridge CFDictionaryRef)q);
+    return (st == errSecSuccess || st == errSecItemNotFound) ? 0 : -1;
 }
 
 int main(int argc, char **argv)
