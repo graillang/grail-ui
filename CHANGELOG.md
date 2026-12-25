@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added SDF hourglass vector icon (`icon_kind = 11`) to `ui_quad.frag`.
 - Mobile push & hardware secret storage: added `gui_wl_push_token` (APNs `didRegisterForRemoteNotificationsWithDeviceToken` + Android `GrailActivity.reportPushToken`) and `gui_wl_secret_{set,get,del}` (iOS Keychain `AfterFirstUnlockThisDeviceOnly` + Android Keystore AES-256-GCM in `no_backup`).
 - Mobile network & resume hooks: added `gui_wl_take_net_changed` backed by Android `ConnectivityManager.NetworkCallback` and iOS `NWPathMonitor`, handled Android `APP_CMD_RESUME` and iOS foreground transitions for wake probing, and excluded iOS Application Support from cloud backups.
 

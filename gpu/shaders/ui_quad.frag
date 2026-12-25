@@ -443,6 +443,35 @@ void main() {
         return;
     }
 
+    if (kind == 11) {
+        // Crisp SF-Symbol-style Hourglass icon (waiting state)
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float hw = max(pr.params.z, 1.0) / sz * 0.5;
+        vec2 p = (v_pos - center) / sz;
+        vec2 q = vec2(abs(p.x), abs(p.y));
+        float d_cap   = sd_seg(q, vec2(0.0, 0.80), vec2(0.56, 0.80));
+        float d_wall  = sd_seg(q, vec2(0.42, 0.80), vec2(0.42, 0.50));
+        float d_neck  = sd_seg(q, vec2(0.42, 0.50), vec2(0.05, 0.03));
+        float d_waist = sd_seg(q, vec2(0.05, 0.03), vec2(0.05, 0.0));
+        float d_frame = min(min(d_cap, d_wall), min(d_neck, d_waist)) - hw;
+        float d_sand  = sd_tri(p, vec2(0.0, 0.24), vec2(-0.32, 0.74), vec2(0.32, 0.74));
+        float aa = 0.72 / sz;
+        float frame_cov = 1.0 - smoothstep(-aa, aa, d_frame);
+        float sand_cov  = (1.0 - smoothstep(-aa, aa, d_sand)) * 0.62;
+        float cov = max(frame_cov, sand_cov);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
+        }
+        return;
+    }
+
     // kind == 0: Euclidean-normalized G2 squircle / rounded rect
     vec2 half_sz = pr.rect.zw * 0.5;
     vec2 center = pr.rect.xy + half_sz;
