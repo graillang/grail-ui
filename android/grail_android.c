@@ -167,6 +167,9 @@ static void on_command(struct android_app *app, int32_t command)
         w->surface = NULL;
         phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
         break;
+    case APP_CMD_RESUME:
+        phone_resumed(w);
+        break;
     case APP_CMD_GAINED_FOCUS:
     case APP_CMD_LOST_FOCUS:
         w->focused = command == APP_CMD_GAINED_FOCUS;
@@ -264,6 +267,12 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_link(JNIEnv *env, jclass c
 {
     (void)env; (void)c;
     phone_event(&phone_window, GUI_WL_FOCUS, 0, 1u, 0.0f, 0.0f, NULL);
+}
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_netChanged(JNIEnv *env, jclass c)
+{
+    (void)env; (void)c;
+    phone_net_changed(&phone_window);
 }
 
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_key(JNIEnv *env, jclass c, jint code)

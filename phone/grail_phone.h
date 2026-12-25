@@ -23,7 +23,7 @@ struct gui_wl {
     float scale;
     float inset[4];             /* left, top, right, bottom the system covers, in pixels */
     uint32_t generation;        /* counts surfaces */
-    int focused, closed, resumed, text_input;
+    int focused, closed, resumed, net_changed, text_input;
     /* The gesture. */
     float x, y, down_x, down_y; /* logical */
     int pressed, scrolling, caught;
@@ -45,6 +45,8 @@ extern struct gui_wl phone_window;
  * a UI thread waiting in it. */
 void phone_pump(gui_wl *w, int timeout_ms);
 void phone_wake(gui_wl *w);
+void phone_resumed(gui_wl *w);
+void phone_net_changed(gui_wl *w);
 /* The platform: shows its photo picker, then calls phone_picked with a PNG or JPEG file the app may
  * read, or NULL. */
 void phone_pick(gui_wl *w);

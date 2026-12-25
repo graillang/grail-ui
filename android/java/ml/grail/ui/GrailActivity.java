@@ -9,6 +9,10 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,12 +56,17 @@ public class GrailActivity extends NativeActivity {
     private String lastPartial = "";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable stopTimeout;
+    private ConnectivityManager connectivityManager;
+    private ConnectivityManager.NetworkCallback netCallback;
+    private volatile boolean netSeenInitial;
 
     private static native void edit(int backspaces, String text);
 
     private static native void key(int code);
 
     private static native void link();
+
+    private static native void netChanged();
 
     private static native void picked(String path);
 
@@ -78,6 +87,43 @@ public class GrailActivity extends NativeActivity {
         field = new Field(this);
         field.setFocusable(false); // or the system brings the keyboard up with the window
         addContentView(field, new ViewGroup.LayoutParams(1, 1));
+        registerNetworkWatch();
+    }
+
+    private void registerNetworkWatch() {
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm == null) return;
+            ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
+                private void bump() {
+                    if (!netSeenInitial) {
+                        netSeenInitial = true;
+                        return;
+                    }
+                    netChanged();
+                }
+
+                @Override
+                public void onAvailable(Network network) { bump(); }
+
+                @Override
+                public void onLost(Network network) {
+                    netSeenInitial = true;
+                    netChanged();
+                }
+
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { bump(); }
+
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties props) { bump(); }
+            };
+            cm.registerDefaultNetworkCallback(cb);
+            connectivityManager = cm;
+            netCallback = cb;
+        } catch (RuntimeException ignored) {
+            // Missing permission or system restriction; fall back to resume probes.
+        }
     }
 
     @Override
@@ -169,6 +215,11 @@ public class GrailActivity extends NativeActivity {
     protected void onDestroy() {
         pendingDictate = false;
         teardownDictate();
+        if (connectivityManager != null && netCallback != null) {
+            try { connectivityManager.unregisterNetworkCallback(netCallback); } catch (RuntimeException ignored) {}
+            netCallback = null;
+            connectivityManager = null;
+        }
         super.onDestroy();
     }
 

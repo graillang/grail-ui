@@ -3,6 +3,7 @@
  * UIKit keeps the main thread; the application's app_main_v1 runs on its own. What it shares with
  * Android - events, gestures, waiting - is in phone/. */
 #import <AVFoundation/AVFoundation.h>
+#import <Network/Network.h>
 #import <PhotosUI/PhotosUI.h>
 #import <Speech/Speech.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -22,6 +23,9 @@ static pthread_cond_t woken = PTHREAD_COND_INITIALIZER, parked = PTHREAD_COND_IN
 static int wakes, waiting; /* events since the UI thread last waited; whether it waits without a surface */
 static uint32_t pixel_w, pixel_h;
 static NSString *opened_link;
+static int was_backgrounded;
+static nw_path_monitor_t net_monitor;
+static int net_seen_initial;
 
 void phone_wake(gui_wl *w)
 {
@@ -520,6 +524,16 @@ static void *run_app(void *arg)
     [self.window layoutIfNeeded];
     [self open:options.URLContexts];
     dispatch_once(&once, ^{
+        net_monitor = nw_path_monitor_create();
+        if (net_monitor) {
+            nw_path_monitor_set_queue(net_monitor, dispatch_queue_create("ml.grail.net", DISPATCH_QUEUE_SERIAL));
+            nw_path_monitor_set_update_handler(net_monitor, ^(nw_path_t path) {
+                (void)path;
+                if (!net_seen_initial) { net_seen_initial = 1; return; }
+                phone_net_changed(&phone_window);
+            });
+            nw_path_monitor_start(net_monitor);
+        }
         pthread_t thread;
         pthread_attr_t attr;
         pthread_attr_init(&attr);
@@ -542,6 +556,10 @@ static void *run_app(void *arg)
     phone_window.surface = (__bridge void *)view_of().layer;
     if (!phone_window.generation) phone_window.generation = 1; /* the layer outlives the background */
     [view_of() measure];
+    if (was_backgrounded) {
+        was_backgrounded = 0;
+        phone_resumed(&phone_window);
+    }
 }
 
 /* The GPU is off limits once this returns, so wait for the UI thread to stop drawing. */
@@ -549,6 +567,7 @@ static void *run_app(void *arg)
 {
     struct timespec most = { 2, 0 };
     (void)scene;
+    was_backgrounded = 1;
     phone_window.surface = NULL;
     phone_event(&phone_window, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
     pthread_mutex_lock(&wait_lock);
@@ -662,6 +681,7 @@ int main(int argc, char **argv)
         NSString *data = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
         NSString *app = NSBundle.mainBundle.resourcePath;
         [NSFileManager.defaultManager createDirectoryAtPath:data withIntermediateDirectories:YES attributes:nil error:nil];
+        [[NSURL fileURLWithPath:data] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         for (NSString *name in @[ @"HOME", @"XDG_CONFIG_HOME", @"XDG_DATA_HOME", @"XDG_RUNTIME_DIR" ])
             setenv(name.UTF8String, data.fileSystemRepresentation, 1);
         setenv("GRAIL_APP_RESOURCES", app.fileSystemRepresentation, 1);

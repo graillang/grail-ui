@@ -265,7 +265,7 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
     /* Without a surface there is nothing to draw, and the system wants the app still. */
     if (!w->surface && !w->closed) {
         while (!w->surface && !w->closed) phone_pump(w, -1);
-        w->resumed = 1;
+        __atomic_store_n(&w->resumed, 1, __ATOMIC_RELEASE);
     }
     for (;;) {
         uint64_t now;
@@ -277,6 +277,8 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
             return 1;
         }
         if (w->closed) return -1;
+        if (__atomic_load_n(&w->resumed, __ATOMIC_ACQUIRE) || __atomic_load_n(&w->net_changed, __ATOMIC_ACQUIRE))
+            return 0;
         now = gui_wl_ticks_ns();
         if (timeout_ms >= 0 && now >= end) return 0;
         left = timeout_ms < 0 ? -1 : (int)((end - now + 999999ull) / 1000000ull);
@@ -307,7 +309,10 @@ float gui_wl_origin_x(const gui_wl *w) { return w->inset[0]; }
 float gui_wl_origin_y(const gui_wl *w) { return w->inset[1]; }
 float gui_wl_below(const gui_wl *w) { return w->inset[3]; }
 uint32_t gui_wl_generation(const gui_wl *w) { return w->generation; }
-int gui_wl_take_resumed(gui_wl *w) { int was = w->resumed; w->resumed = 0; return was; }
+void phone_resumed(gui_wl *w) { __atomic_store_n(&w->resumed, 1, __ATOMIC_RELEASE); phone_wake(w); }
+void phone_net_changed(gui_wl *w) { __atomic_store_n(&w->net_changed, 1, __ATOMIC_RELEASE); phone_wake(w); }
+int gui_wl_take_resumed(gui_wl *w) { return __atomic_exchange_n(&w->resumed, 0, __ATOMIC_ACQ_REL); }
+int gui_wl_take_net_changed(gui_wl *w) { return __atomic_exchange_n(&w->net_changed, 0, __ATOMIC_ACQ_REL); }
 float gui_wl_scale(const gui_wl *w) { return w->scale; }
 int gui_wl_focused(const gui_wl *w) { return w->focused; }
 float gui_wl_pointer_x(const gui_wl *w) { return w->x; }

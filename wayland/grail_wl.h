@@ -125,6 +125,8 @@ void gui_wl_stop_scroll(gui_wl *w);
 uint32_t gui_wl_generation(const gui_wl *w);
 /* 1 once after the app returns from the background, when its connections are likely dead. */
 int gui_wl_take_resumed(gui_wl *w);
+/* 1 once after the OS reports a network route or interface change (Wi-Fi/cellular/VPN). */
+int gui_wl_take_net_changed(gui_wl *w);
 /* A link the system opened the app with, once; the length, or 0. */
 size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap);
 int gui_wl_open_url(gui_wl *w, const char *url);

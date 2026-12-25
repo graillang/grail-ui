@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Mobile network & resume hooks: added `gui_wl_take_net_changed` backed by Android `ConnectivityManager.NetworkCallback` and iOS `NWPathMonitor`, handled Android `APP_CMD_RESUME` and iOS foreground transitions for wake probing, and excluded iOS Application Support from cloud backups.
+
 - Phone voice dictation (`gui_wl_dictate_start`, `gui_wl_dictate_stop`, `gui_wl_dictate_cancel`, `gui_wl_dictate_poll`): Android `SpeechRecognizer` + runtime `RECORD_AUDIO` permission and iOS `SFSpeechRecognizer` + `AVAudioEngine`.
 - Switched the `Approval` bottom aurora glow from amber (`0xffb830` / `0xe36d17`) to deep blue (`0x2563eb` / `0x1e3a8a`).
 - Android and iOS window layers: `android/grail_android.c` with `GrailActivity` (a NativeActivity with a
