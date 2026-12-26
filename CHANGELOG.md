@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **macOS (`cocoa/grail_cocoa.m`)**: load and apply the application Dock/switcher icon (`[NSApp setApplicationIconImage:]`) from the embedded Mach-O `(__DATA,__app_icon)` section, app bundle `Borg.icns`, or sibling `share/borg/` icon files.
+- **Windows (`win32/grail_win32.c`)**: load big and small app icons from PE resource ID 1 (with sibling `share/borg/borg.ico` fallback) for `WNDCLASSEXW`, `WM_SETICON`, and `Shell_NotifyIconW` notifications.
+
 - Mobile launch polish (`ios/grail_ios.m`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`): wired `gui_wl_alert` on both iOS (`UNUserNotificationCenter` + `UNUserNotificationCenterDelegate` + badge clearing + `UINotificationFeedbackGenerator` haptics) and Android (`NotificationChannel` + lazy API 33+ `POST_NOTIFICATIONS` request + `PendingIntent.FLAG_IMMUTABLE` + `Vibrator` haptics + dark status/navigation bars).
 - Added SDF eye vector icon (`icon_kind = 12`) to `ui_quad.frag`.
 - Added SDF hourglass vector icon (`icon_kind = 11`) to `ui_quad.frag`.

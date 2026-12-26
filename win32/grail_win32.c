@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -164,6 +165,47 @@ static void copy_wide(wchar_t *dst, size_t cap, const char *utf8)
     free(s);
 }
 
+static HICON load_app_icon(HINSTANCE hinst, int small_icon)
+{
+    static HICON cached_big = NULL;
+    static HICON cached_small = NULL;
+    HICON *slot = small_icon ? &cached_small : &cached_big;
+    if (*slot)
+        return *slot;
+
+    int cx = GetSystemMetrics(small_icon ? SM_CXSMICON : SM_CXICON);
+    int cy = GetSystemMetrics(small_icon ? SM_CYSMICON : SM_CYICON);
+    HICON ic = (HICON)LoadImageW(hinst, MAKEINTRESOURCEW(1), IMAGE_ICON, cx, cy, 0);
+    if (!ic) {
+        wchar_t exe[MAX_PATH];
+        DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+        if (n > 0 && n < MAX_PATH) {
+            wchar_t *slash = wcsrchr(exe, L'\\');
+            if (slash) {
+                *slash = L'\0';
+                const wchar_t *rels[2] = {
+                    L"\\..\\share\\borg\\borg.ico",
+                    L"\\..\\..\\assets\\borg-logo.ico"
+                };
+                wchar_t ico_path[MAX_PATH];
+                for (int k = 0; k < 2; k++) {
+                    if (wcslen(exe) + wcslen(rels[k]) + 1u < MAX_PATH) {
+                        wcscpy(ico_path, exe);
+                        wcscat(ico_path, rels[k]);
+                        ic = (HICON)LoadImageW(NULL, ico_path, IMAGE_ICON, cx, cy, LR_LOADFROMFILE);
+                        if (ic)
+                            break;
+                    }
+                }
+            }
+        }
+    }
+    if (!ic)
+        ic = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+    *slot = ic;
+    return ic;
+}
+
 /* A desktop notification (skipped when the title is empty) and the system chime. */
 void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
 {
@@ -179,7 +221,7 @@ void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
         n.hWnd = w->hwnd;
         n.uID = 1;
         n.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
-        n.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_APPLICATION);
+        n.hIcon = load_app_icon(w->hinst, 1);
         n.dwInfoFlags = NIIF_NOSOUND;
         copy_wide(n.szTip, sizeof(n.szTip) / sizeof(n.szTip[0]), "Borg");
         copy_wide(n.szInfoTitle, sizeof(n.szInfoTitle) / sizeof(n.szInfoTitle[0]), title);
@@ -804,6 +846,8 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
         wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
         wc.lpfnWndProc = grail_wndproc;
         wc.hInstance = w->hinst;
+        wc.hIcon = load_app_icon(w->hinst, 0);
+        wc.hIconSm = load_app_icon(w->hinst, 1);
         wc.hCursor = w->hcur_default;
         wc.hbrBackground = CreateSolidBrush(RGB((initial_bg_rgb >> 16) & 255u,
                                                 (initial_bg_rgb >> 8) & 255u,
@@ -842,6 +886,8 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
     DwmSetWindowAttribute(w->hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
     cap_col = RGB((initial_bg_rgb >> 16) & 255u, (initial_bg_rgb >> 8) & 255u, initial_bg_rgb & 255u);
     DwmSetWindowAttribute(w->hwnd, DWMWA_CAPTION_COLOR, &cap_col, sizeof(cap_col));
+    SendMessageW(w->hwnd, WM_SETICON, ICON_BIG, (LPARAM)load_app_icon(w->hinst, 0));
+    SendMessageW(w->hwnd, WM_SETICON, ICON_SMALL, (LPARAM)load_app_icon(w->hinst, 1));
 
     ShowWindow(w->hwnd, SW_SHOW);
     UpdateWindow(w->hwnd);

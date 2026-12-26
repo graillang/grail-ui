@@ -6,6 +6,8 @@
 #import <Carbon/Carbon.h>
 #include <mach/mach_time.h>
 #include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -639,6 +641,50 @@ static void sync_drawable_size(gui_wl *w, int emit_resize)
 }
 @end
 
+static void grail_cocoa_apply_app_icon(void)
+{
+    static int applied = 0;
+    if (applied) return;
+    applied = 1;
+    NSImage *img = nil;
+    unsigned long sect_sz = 0;
+    uint8_t *sect = getsectiondata(&_mh_execute_header, "__DATA", "__app_icon", &sect_sz);
+    if (sect && sect_sz > 0) {
+        NSData *data = [NSData dataWithBytesNoCopy:sect length:(NSUInteger)sect_sz freeWhenDone:NO];
+        if (data) img = [[NSImage alloc] initWithData:data];
+    }
+    if (!img) {
+        NSBundle *mb = [NSBundle mainBundle];
+        NSString *res = [mb pathForResource:@"Borg" ofType:@"icns"];
+        if (!res) res = [mb pathForResource:@"borg-icon" ofType:@"png"];
+        if (res) img = [[NSImage alloc] initWithContentsOfFile:res];
+    }
+    if (!img) {
+        char exe_buf[4096];
+        uint32_t exe_sz = (uint32_t)sizeof(exe_buf);
+        if (_NSGetExecutablePath(exe_buf, &exe_sz) == 0) {
+            NSString *exe_path = [[NSString stringWithUTF8String:exe_buf] stringByResolvingSymlinksInPath];
+            NSString *dir = [exe_path stringByDeletingLastPathComponent];
+            NSArray<NSString *> *cands = @[
+                [dir stringByAppendingPathComponent:@"../share/borg/Borg.icns"],
+                [dir stringByAppendingPathComponent:@"../share/borg/borg-icon.png"],
+                [dir stringByAppendingPathComponent:@"../../assets/borg-logo-macos.png"],
+                [dir stringByAppendingPathComponent:@"../../assets/borg-logo-solid.png"],
+            ];
+            for (NSString *cand in cands) {
+                NSString *p = [cand stringByStandardizingPath];
+                if ([[NSFileManager defaultManager] fileExistsAtPath:p]) {
+                    img = [[NSImage alloc] initWithContentsOfFile:p];
+                    if (img) break;
+                }
+            }
+        }
+    }
+    if (img) {
+        [NSApp setApplicationIconImage:img];
+    }
+}
+
 gui_wl *gui_wl_open(const char *title, const char *app_id,
                     uint32_t width, uint32_t height,
                     uint32_t min_width, uint32_t min_height,
@@ -648,6 +694,7 @@ gui_wl *gui_wl_open(const char *title, const char *app_id,
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        grail_cocoa_apply_app_icon();
 
         gui_wl *w = (gui_wl *)calloc(1, sizeof(*w));
         if (!w) return NULL;
