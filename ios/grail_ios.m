@@ -9,6 +9,7 @@
 #import <Speech/Speech.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 
 #include "grail_phone.h"
 
@@ -580,6 +581,9 @@ static void *run_app(void *arg)
 {
     (void)scene;
     phone_window.focused = 1;
+    if (@available(iOS 16.0, *)) {
+        [UNUserNotificationCenter.currentNotificationCenter setBadgeCount:0 withCompletionHandler:nil];
+    }
     phone_event(&phone_window, GUI_WL_FOCUS, 0, 1u, 0.0f, 0.0f, NULL);
 }
 
@@ -592,15 +596,41 @@ static void *run_app(void *arg)
 }
 @end
 
-@interface GrailApp : UIResponder <UIApplicationDelegate>
+@interface GrailApp : UIResponder <UIApplicationDelegate, UNUserNotificationCenterDelegate>
 @end
 
 @implementation GrailApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions
 {
     (void)launchOptions;
+    UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
+    center.delegate = self;
+    [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge)
+                          completionHandler:^(BOOL granted, NSError *err) {
+                              (void)granted;
+                              (void)err;
+                          }];
     [application registerForRemoteNotifications];
     return YES;
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler
+{
+    (void)center;
+    (void)notification;
+    completionHandler(UNNotificationPresentationOptionBanner | UNNotificationPresentationOptionSound | UNNotificationPresentationOptionList);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
+didReceiveNotificationResponse:(UNNotificationResponse *)response
+         withCompletionHandler:(void (^)(void))completionHandler
+{
+    (void)center;
+    (void)response;
+    phone_resumed(&phone_window);
+    completionHandler();
 }
 
 - (void)application:(UIApplication *)application didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)deviceToken
@@ -682,6 +712,30 @@ size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap)
         opened_link = nil;
     }
     return copy_out(link, out, cap);
+}
+
+void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
+{
+    NSString *t = (title && title[0]) ? @(title) : nil;
+    NSString *b = (body && body[0]) ? @(body) : @"";
+    int play_sound = sound != 0;
+    int focused = w ? w->focused : 0;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (play_sound && focused) {
+            UINotificationFeedbackGenerator *gen = [[UINotificationFeedbackGenerator alloc] init];
+            [gen prepare];
+            [gen notificationOccurred:UINotificationFeedbackTypeSuccess];
+        }
+        if (t) {
+            UNMutableNotificationContent *content = [[UNMutableNotificationContent alloc] init];
+            content.title = t;
+            content.body = b;
+            if (play_sound) content.sound = [UNNotificationSound defaultSound];
+            NSString *ident = [NSString stringWithFormat:@"borg-alert-%@", NSUUID.UUID.UUIDString];
+            UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:ident content:content trigger:nil];
+            [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:req withCompletionHandler:nil];
+        }
+    });
 }
 
 int gui_wl_open_url(gui_wl *w, const char *url)

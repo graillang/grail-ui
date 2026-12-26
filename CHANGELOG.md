@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Mobile launch polish (`ios/grail_ios.m`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`): wired `gui_wl_alert` on both iOS (`UNUserNotificationCenter` + `UNUserNotificationCenterDelegate` + badge clearing + `UINotificationFeedbackGenerator` haptics) and Android (`NotificationChannel` + lazy API 33+ `POST_NOTIFICATIONS` request + `PendingIntent.FLAG_IMMUTABLE` + `Vibrator` haptics + dark status/navigation bars).
 - Added SDF eye vector icon (`icon_kind = 12`) to `ui_quad.frag`.
 - Added SDF hourglass vector icon (`icon_kind = 11`) to `ui_quad.frag`.
 - Mobile push & hardware secret storage: added `gui_wl_push_token` (APNs `didRegisterForRemoteNotificationsWithDeviceToken` + Android `GrailActivity.reportPushToken`) and `gui_wl_secret_{set,get,del}` (iOS Keychain `AfterFirstUnlockThisDeviceOnly` + Android Keystore AES-256-GCM in `no_backup`).

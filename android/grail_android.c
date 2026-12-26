@@ -516,6 +516,24 @@ static void keep_stderr(const char *dir)
     setvbuf(stderr, NULL, _IOLBF, 0);
 }
 
+void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
+{
+    JNIEnv *env = env_of(w);
+    if ((*env)->PushLocalFrame(env, 16) != 0) return;
+    {
+        jobject activity = app_of(w)->activity->clazz;
+        jclass ac = (*env)->GetObjectClass(env, activity);
+        jmethodID m = (*env)->GetMethodID(env, ac, "showAlert", "(Ljava/lang/String;Ljava/lang/String;Z)V");
+        if (m && !threw(env)) {
+            jstring jt = (*env)->NewStringUTF(env, title ? title : "");
+            jstring jb = (*env)->NewStringUTF(env, body ? body : "");
+            (*env)->CallVoidMethod(env, activity, m, jt, jb, sound ? JNI_TRUE : JNI_FALSE);
+        }
+        threw(env);
+    }
+    (*env)->PopLocalFrame(env, NULL);
+}
+
 int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t len)
 {
     JNIEnv *env = env_of(w);

@@ -2,6 +2,10 @@ package ml.grail.ui;
 
 import android.Manifest;
 import android.app.NativeActivity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -18,6 +22,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.WindowInsetsController;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -55,6 +62,10 @@ import java.util.ArrayList;
 public class GrailActivity extends NativeActivity {
     private static final int PICK = 1;
     private static final int REQ_AUDIO = 2;
+    private static final int REQ_NOTIF = 3;
+    private static final String NOTIF_CHANNEL_ID = "borg_alerts";
+    private boolean askedNotifPerm;
+    private int nextNotifId = 1000;
 
     private Field field;
     private SpeechRecognizer recognizer;
@@ -180,10 +191,80 @@ public class GrailActivity extends NativeActivity {
             throw new IllegalStateException(e);
         }
         super.onCreate(state);
+        applyDarkSystemBars();
+        ensureNotificationChannel();
         field = new Field(this);
         field.setFocusable(false); // or the system brings the keyboard up with the window
         addContentView(field, new ViewGroup.LayoutParams(1, 1));
         registerNetworkWatch();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyDarkSystemBars() {
+        try {
+            getWindow().setStatusBarColor(0xFF120F10);
+            getWindow().setNavigationBarColor(0xFF120F10);
+            View decor = getWindow().getDecorView();
+            if (decor != null) {
+                WindowInsetsController wic = decor.getWindowInsetsController();
+                if (wic != null) {
+                    wic.setSystemBarsAppearance(
+                            0,
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void ensureNotificationChannel() {
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            if (nm == null) return;
+            NotificationChannel ch = new NotificationChannel(
+                    NOTIF_CHANNEL_ID, "Borg Alerts", NotificationManager.IMPORTANCE_HIGH);
+            ch.setDescription("Approval requests and task completions from Borg");
+            nm.createNotificationChannel(ch);
+        } catch (RuntimeException ignored) {}
+    }
+
+    /** Called by native code: posts a local notification and/or subtle haptic alert. */
+    public void showAlert(String title, String body, boolean sound) {
+        runOnUiThread(() -> {
+            if (sound) {
+                try {
+                    Vibrator v = getSystemService(Vibrator.class);
+                    if (v != null && v.hasVibrator()) {
+                        v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK));
+                    }
+                } catch (RuntimeException ignored) {}
+            }
+            if (title == null || title.isEmpty()) return;
+            if (Build.VERSION.SDK_INT >= 33
+                    && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                if (!askedNotifPerm) {
+                    askedNotifPerm = true;
+                    requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+                }
+                return;
+            }
+            try {
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm == null) return;
+                Intent open = new Intent(this, GrailActivity.class);
+                open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                PendingIntent pi = PendingIntent.getActivity(
+                        this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                Notification n = new Notification.Builder(this, NOTIF_CHANNEL_ID)
+                        .setSmallIcon(getApplicationInfo().icon)
+                        .setContentTitle(title)
+                        .setContentText(body != null ? body : "")
+                        .setAutoCancel(true)
+                        .setContentIntent(pi)
+                        .build();
+                nm.notify(nextNotifId++, n);
+            } catch (RuntimeException ignored) {}
+        });
     }
 
     private void registerNetworkWatch() {
