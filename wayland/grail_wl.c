@@ -594,7 +594,6 @@ static void ptr_enter(void *data, struct wl_pointer *p, uint32_t serial, struct 
     gui_wl_event ev;
     (void)p; (void)s;
     w->ptr_enter_serial = serial;
-    w->last_serial = serial;
     w->ptr_x = (float)wl_fixed_to_double(sx);
     w->ptr_y = (float)wl_fixed_to_double(sy);
     memset(&ev, 0, sizeof(ev));
@@ -948,8 +947,17 @@ static void dsrc_send(void *data, struct wl_data_source *s, const char *mime, in
     gui_wl *w = (gui_wl *)data;
     (void)s; (void)mime;
     if (w->clip_owned && w->clip_owned_len > 0) {
-        ssize_t wr = write(fd, w->clip_owned, w->clip_owned_len);
-        (void)wr;
+        size_t off = 0;
+        while (off < w->clip_owned_len) {
+            ssize_t wr = write(fd, w->clip_owned + off, w->clip_owned_len - off);
+            if (wr > 0) {
+                off += (size_t)wr;
+            } else if (wr < 0 && errno == EINTR) {
+                continue;
+            } else {
+                break;
+            }
+        }
     }
     close(fd);
 }
@@ -1290,7 +1298,15 @@ static size_t read_offer_pipe_bin(gui_wl *w, struct wl_data_offer *offer, const 
 
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap)
 {
-    if (!w || !w->sel_offer || !out_buf || cap < 2) return 0;
+    if (!w || !out_buf || cap < 2) return 0;
+    if (w->clip_source && w->clip_owned && w->clip_owned_len > 0) {
+        size_t n = w->clip_owned_len;
+        if (n >= cap) n = cap - 1;
+        memcpy(out_buf, w->clip_owned, n);
+        out_buf[n] = '\0';
+        return n;
+    }
+    if (!w->sel_offer) return 0;
     if (!w->sel_has_utf8 && (w->sel_has_png || w->sel_has_jpeg || w->sel_has_webp)) return 0;
     return read_offer_pipe(w, w->sel_offer, "text/plain;charset=utf-8", out_buf, cap);
 }
@@ -1344,6 +1360,7 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
     if (!src) return -1;
     wl_data_source_add_listener(src, &dsrc_listener, w);
     wl_data_source_offer(src, "text/plain;charset=utf-8");
+    wl_data_source_offer(src, "text/plain");
     wl_data_source_offer(src, "UTF8_STRING");
     wl_data_device_set_selection(w->data_dev, src, w->last_serial);
     w->clip_source = src;
