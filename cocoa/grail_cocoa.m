@@ -63,7 +63,7 @@ struct gui_wl {
     char last_text[512];
 
     int dlg_state; /* 0 = idle, 1 = open, 2 = done */
-    char dlg_path[4096];
+    char dlg_path[16384];
 };
 
 static inline GrailObjState *wl_obj(const gui_wl *w)
@@ -1010,16 +1010,24 @@ int gui_wl_open_file_dialog(gui_wl *w)
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.canChooseFiles = YES;
         panel.canChooseDirectories = NO;
-        panel.allowsMultipleSelection = NO;
-        panel.title = @"Attach image";
+        panel.allowsMultipleSelection = YES;
+        panel.title = @"Attach files";
         w->dlg_state = 1;
         w->dlg_path[0] = '\0';
         [panel beginSheetModalForWindow:st.window completionHandler:^(NSModalResponse resp) {
             w->dlg_path[0] = '\0';
-            if (resp == NSModalResponseOK && panel.URL) {
-                const char *p = [[panel.URL path] UTF8String];
-                if (p)
-                    snprintf(w->dlg_path, sizeof(w->dlg_path), "%s", p);
+            if (resp == NSModalResponseOK && panel.URLs.count > 0) {
+                size_t used = 0;
+                for (NSURL *u in panel.URLs) {
+                    const char *p = [[u path] UTF8String];
+                    if (!p || !p[0]) continue;
+                    size_t plen = strlen(p);
+                    if (used + (used ? 1u : 0u) + plen + 1u > sizeof(w->dlg_path)) break;
+                    if (used > 0) w->dlg_path[used++] = '\n';
+                    memcpy(w->dlg_path + used, p, plen);
+                    used += plen;
+                    w->dlg_path[used] = '\0';
+                }
             }
             w->dlg_state = 2;
         }];

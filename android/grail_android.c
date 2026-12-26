@@ -321,7 +321,7 @@ void phone_pick(gui_wl *w) { call_activity(w, "pick", "()V", JNI_FALSE); }
 
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_picked(JNIEnv *env, jclass c, jstring path)
 {
-    char out[1024];
+    char out[16384];
     (void)c;
     phone_picked(&phone_window, copy_out(env, path, out, sizeof(out)) ? out : NULL);
 }

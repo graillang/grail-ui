@@ -326,8 +326,8 @@ void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape) { (void)w; (void)shape; }
 int gui_wl_clipboard_has_image(const gui_wl *w) { (void)w; return 0; }
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out, size_t cap, int *jpeg) { (void)w; (void)out; (void)cap; (void)jpeg; return 0; }
 
-/* The system's photo picker. `picked` is 0 while it is open, 1 without a photo, or length + 1. */
-static char picked_path[1024];
+/* The system's file/photo picker (newline-separated paths). `picked` is 0 while open, 1 if cancelled, or length + 1. */
+static char picked_path[16384];
 static int picked = 1;
 
 int gui_wl_open_file_dialog(gui_wl *w)

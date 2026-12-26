@@ -7,8 +7,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -29,6 +31,9 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import java.util.ArrayList;
+import java.util.List;
 import android.text.Editable;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -310,15 +315,25 @@ public class GrailActivity extends NativeActivity {
         link(); // it arrived while the app is open, which may change no focus
     }
 
-    /** Called by native code: asks for a photo. The system's picker needs no permission. */
+    /** Called by native code: asks for one or more images or files via the system picker. */
     public void pick() {
         runOnUiThread(() -> {
-            Intent ask = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES)
-                    : new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE);
+            Intent ask = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
             try {
-                startActivityForResult(ask.setType("image/*"), PICK);
+                startActivityForResult(ask, PICK);
             } catch (ActivityNotFoundException e) {
-                picked(null);
+                Intent fallback = new Intent(Intent.ACTION_GET_CONTENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                try {
+                    startActivityForResult(fallback, PICK);
+                } catch (ActivityNotFoundException e2) {
+                    picked(null);
+                }
             }
         });
     }
@@ -327,27 +342,113 @@ public class GrailActivity extends NativeActivity {
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != PICK) return;
-        Uri photo = result == RESULT_OK && data != null ? data.getData() : null;
-        if (photo == null) picked(null);
-        else new Thread(() -> picked(copy(photo))).start();
+        if (result != RESULT_OK || data == null) {
+            picked(null);
+            return;
+        }
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount() && uris.size() < 16; i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            picked(null);
+            return;
+        }
+        new Thread(() -> {
+            File root = new File(getCacheDir(), "picked");
+            deleteTree(root);
+            root.mkdirs();
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < uris.size(); i++) {
+                String p = copy(uris.get(i), root, i);
+                if (p != null && !p.isEmpty()) {
+                    if (sb.length() > 0) sb.append('\n');
+                    sb.append(p);
+                }
+            }
+            picked(sb.length() > 0 ? sb.toString() : null);
+        }).start();
     }
 
-    /** A PNG as it is; anything else upright, as the JPEG the daemon takes. */
-    private String copy(Uri photo) {
-        File file = new File(getCacheDir(), "picked");
-        try (OutputStream out = new FileOutputStream(file)) {
-            if ("image/png".equals(getContentResolver().getType(photo))) {
-                try (InputStream in = getContentResolver().openInputStream(photo)) {
-                    byte[] part = new byte[65536];
-                    for (int n; (n = in.read(part)) > 0; ) out.write(part, 0, n);
-                }
+    private static void deleteTree(File f) {
+        if (f == null || !f.exists()) return;
+        File[] kids = f.listFiles();
+        if (kids != null) {
+            for (File k : kids) deleteTree(k);
+        }
+        f.delete();
+    }
+
+    private String queryDisplayName(Uri uri, int idx) {
+        String name = null;
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int col = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (col >= 0) name = c.getString(col);
+            }
+        } catch (RuntimeException ignored) {}
+        if (name == null || name.isEmpty()) {
+            String seg = uri.getLastPathSegment();
+            if (seg != null) {
+                int slash = seg.lastIndexOf('/');
+                name = slash >= 0 ? seg.substring(slash + 1) : seg;
+            }
+        }
+        if (name == null) name = "";
+        StringBuilder clean = new StringBuilder();
+        for (int i = 0; i < name.length() && clean.length() < 120; i++) {
+            char ch = name.charAt(i);
+            if (ch == '/' || ch == '\\' || ch == '\0' || ch == '\r' || ch == '\n' || ch < 32) {
+                clean.append('_');
             } else {
-                Bitmap image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), photo), (decoder, info, source) -> {
+                clean.append(ch);
+            }
+        }
+        String s = clean.toString().trim();
+        while (s.startsWith(".")) s = s.substring(1);
+        return s.isEmpty() ? ("attachment_" + idx) : s;
+    }
+
+    /** Copies any selected file verbatim (transcoding exotic image formats like HEIC to upright JPEG). */
+    private String copy(Uri uri, File root, int idx) {
+        String mime = null;
+        try { mime = getContentResolver().getType(uri); } catch (RuntimeException ignored) {}
+        String name = queryDisplayName(uri, idx);
+        boolean exoticImage = mime != null && mime.startsWith("image/")
+                && !mime.equals("image/png") && !mime.equals("image/jpeg")
+                && !mime.equals("image/webp") && !mime.equals("image/gif");
+        if (exoticImage && !name.toLowerCase().endsWith(".jpg") && !name.toLowerCase().endsWith(".jpeg")) {
+            name = name + ".jpg";
+        }
+        File slot = new File(root, String.valueOf(idx));
+        slot.mkdirs();
+        File file = new File(slot, name);
+        try (OutputStream out = new FileOutputStream(file)) {
+            if (exoticImage) {
+                Bitmap image = ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), uri), (decoder, info, source) -> {
                     decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
                     int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
                     if (side > 4096) decoder.setTargetSampleSize((side + 4095) / 4096);
                 });
                 if (!image.compress(Bitmap.CompressFormat.JPEG, 90, out)) return null;
+            } else {
+                try (InputStream in = getContentResolver().openInputStream(uri)) {
+                    if (in == null) return null;
+                    byte[] part = new byte[65536];
+                    long total = 0;
+                    for (int n; (n = in.read(part)) > 0; ) {
+                        total += n;
+                        if (total > 52428800L) return null;
+                        out.write(part, 0, n);
+                    }
+                    if (total == 0) return null;
+                }
             }
             return file.getPath();
         } catch (IOException | RuntimeException e) {

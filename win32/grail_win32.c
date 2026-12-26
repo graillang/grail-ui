@@ -82,7 +82,7 @@ struct gui_wl {
     CRITICAL_SECTION dlg_lock;
     HANDLE dlg_thread;
     int dlg_state; /* 0 = idle, 1 = open, 2 = done */
-    char dlg_path[4096];
+    char dlg_path[16384];
 };
 
 static gui_wl *g_active = NULL;
@@ -1206,26 +1206,55 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
 static DWORD WINAPI file_dialog_thread(LPVOID param)
 {
     gui_wl *w = (gui_wl *)param;
-    wchar_t file_buf[2048];
+    wchar_t *file_buf = (wchar_t *)calloc(16384, sizeof(wchar_t));
     OPENFILENAMEW ofn;
-    BOOL ok;
-    memset(file_buf, 0, sizeof(file_buf));
+    BOOL ok = FALSE;
     memset(&ofn, 0, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = w->hwnd;
-    ofn.lpstrFilter = L"Images (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp\0All Files (*.*)\0*.*\0\0";
-    ofn.lpstrFile = file_buf;
-    ofn.nMaxFile = (DWORD)(sizeof(file_buf) / sizeof(file_buf[0]));
-    ofn.lpstrTitle = L"Attach image";
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
-    ok = GetOpenFileNameW(&ofn);
+    if (file_buf) {
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = w->hwnd;
+        ofn.lpstrFilter = L"All Files (*.*)\0*.*\0Images (*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp)\0*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp\0\0";
+        ofn.lpstrFile = file_buf;
+        ofn.nMaxFile = 16384;
+        ofn.lpstrTitle = L"Attach files";
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+        ok = GetOpenFileNameW(&ofn);
+    }
 
     EnterCriticalSection(&w->dlg_lock);
     w->dlg_path[0] = '\0';
-    if (ok && file_buf[0] != L'\0')
-        utf16_to_utf8(file_buf, -1, w->dlg_path, sizeof(w->dlg_path));
+    if (ok && file_buf && file_buf[0] != L'\0') {
+        size_t first_len = wcslen(file_buf);
+        if (file_buf[first_len + 1] == L'\0') {
+            utf16_to_utf8(file_buf, -1, w->dlg_path, sizeof(w->dlg_path));
+        } else {
+            char dir_u8[4096];
+            char name_u8[2048];
+            size_t used = 0;
+            utf16_to_utf8(file_buf, -1, dir_u8, sizeof(dir_u8));
+            size_t dlen = strlen(dir_u8);
+            int has_sep = (dlen > 0 && (dir_u8[dlen - 1] == '\\' || dir_u8[dlen - 1] == '/'));
+            const wchar_t *p = file_buf + first_len + 1;
+            while (*p) {
+                size_t nlen_w = wcslen(p);
+                utf16_to_utf8(p, -1, name_u8, sizeof(name_u8));
+                size_t nlen = strlen(name_u8);
+                size_t need = (used ? 1u : 0u) + dlen + (has_sep ? 0u : 1u) + nlen + 1u;
+                if (used + need > sizeof(w->dlg_path)) break;
+                if (used > 0) w->dlg_path[used++] = '\n';
+                memcpy(w->dlg_path + used, dir_u8, dlen);
+                used += dlen;
+                if (!has_sep) w->dlg_path[used++] = '\\';
+                memcpy(w->dlg_path + used, name_u8, nlen);
+                used += nlen;
+                w->dlg_path[used] = '\0';
+                p += nlen_w + 1;
+            }
+        }
+    }
     w->dlg_state = 2;
     LeaveCriticalSection(&w->dlg_lock);
+    free(file_buf);
 
     if (w->hwnd)
         PostMessageW(w->hwnd, WM_GRAIL_WAKE, 0, 0);

@@ -131,7 +131,7 @@ struct gui_wl {
     /* Non-blocking file dialog subprocess */
     pid_t dlg_pid;
     int dlg_fd;
-    char dlg_buf[4096];
+    char dlg_buf[16384];
     size_t dlg_len;
 };
 
@@ -1176,9 +1176,8 @@ int gui_wl_open_file_dialog(gui_wl *w)
         close(pfd[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        execlp("zenity", "zenity", "--file-selection", "--title=Attach image",
-               "--file-filter=Images | *.png *.jpg *.jpeg *.PNG *.JPG *.JPEG", (char *)NULL);
-        execlp("kdialog", "kdialog", "--getopenfilename", ".", "*.png *.jpg *.jpeg", (char *)NULL);
+        execlp("zenity", "zenity", "--file-selection", "--multiple", "--separator=\n", "--title=Attach files", (char *)NULL);
+        execlp("kdialog", "kdialog", "--getopenfilename", "--multiple", "--separate-output", ".", (char *)NULL);
         _exit(127);
     }
     close(pfd[1]);

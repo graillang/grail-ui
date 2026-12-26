@@ -9,6 +9,7 @@
 #import <Speech/Speech.h>
 #import <QuartzCore/CAMetalLayer.h>
 #import <UIKit/UIKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <UserNotifications/UserNotifications.h>
 
 #include "grail_phone.h"
@@ -238,7 +239,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
 }
 @end
 
-@interface GrailController : UIViewController <PHPickerViewControllerDelegate>
+@interface GrailController : UIViewController <PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @end
 
 @implementation GrailController
@@ -255,45 +256,125 @@ void phone_pump(gui_wl *w, int timeout_ms)
                                                name:UIKeyboardWillChangeFrameNotification object:nil];
 }
 
-/* The system's picker runs apart from the app and needs no permission. */
+/* Let the user pick multiple photos or any files via the system pickers (no library permission needed). */
 - (void)pick
 {
-    PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
-    PHPickerViewController *picker;
-    config.filter = PHPickerFilter.imagesFilter;
-    picker = [[PHPickerViewController alloc] initWithConfiguration:config];
-    picker.modalPresentationStyle = UIModalPresentationFullScreen; /* a sheet's swipe reports nothing */
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Photos" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        (void)a;
+        GrailController *strongSelf = weakSelf;
+        if (!strongSelf) { phone_picked(&phone_window, NULL); return; }
+        PHPickerConfiguration *config = [[PHPickerConfiguration alloc] init];
+        config.filter = PHPickerFilter.imagesFilter;
+        config.selectionLimit = 16;
+        PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
+        picker.modalPresentationStyle = UIModalPresentationFullScreen; /* a sheet's swipe reports nothing */
+        picker.delegate = strongSelf;
+        [strongSelf presentViewController:picker animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Files" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        (void)a;
+        GrailController *strongSelf = weakSelf;
+        if (!strongSelf) { phone_picked(&phone_window, NULL); return; }
+        UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem] asCopy:YES];
+        dp.allowsMultipleSelection = YES;
+        dp.modalPresentationStyle = UIModalPresentationFullScreen;
+        dp.delegate = strongSelf;
+        [strongSelf presentViewController:dp animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+        (void)a;
+        phone_picked(&phone_window, NULL);
+    }]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = self.view;
+        sheet.popoverPresentationController.sourceRect = CGRectMake(24, self.view.bounds.size.height - 80, 44, 44);
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results
 {
-    NSItemProvider *item = results.firstObject.itemProvider;
     [picker dismissViewControllerAnimated:YES completion:nil];
-    if (![item canLoadObjectOfClass:UIImage.class]) {
+    NSUInteger count = MIN(results.count, (NSUInteger)16);
+    if (count == 0) {
         phone_picked(&phone_window, NULL);
         return;
     }
-    [item loadObjectOfClass:UIImage.class completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
-        UIImage *image = object;
-        NSString *file = [NSTemporaryDirectory() stringByAppendingPathComponent:@"picked"];
-        CGFloat side = MAX(image.size.width, image.size.height) * image.scale, scale = MIN(1, 4096 / MAX(side, 1));
-        CGSize size = CGSizeMake(image.size.width * image.scale * scale, image.size.height * image.scale * scale);
-        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
-        NSData *jpeg = nil;
-        (void)error;
-        format.scale = 1;
-        format.opaque = YES;
-        if (image) /* drawn upright, whatever its metadata says */
-            jpeg = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format]
-                JPEGDataWithCompressionQuality:0.9 actions:^(UIGraphicsImageRendererContext *context) {
-                    [UIColor.whiteColor setFill];
-                    [context fillRect:(CGRect){ CGPointZero, size }];
-                    [image drawInRect:(CGRect){ CGPointZero, size }];
-                }];
-        phone_picked(&phone_window, [jpeg writeToFile:file atomically:YES] ? file.fileSystemRepresentation : NULL);
-    }];
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:@"picked"];
+    [NSFileManager.defaultManager removeItemAtPath:root error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableArray<NSString *> *slots = [NSMutableArray arrayWithCapacity:count];
+    for (NSUInteger i = 0; i < count; i++) [slots addObject:@""];
+    dispatch_group_t grp = dispatch_group_create();
+    for (NSUInteger i = 0; i < count; i++) {
+        NSItemProvider *item = results[i].itemProvider;
+        if (![item canLoadObjectOfClass:UIImage.class]) continue;
+        dispatch_group_enter(grp);
+        [item loadObjectOfClass:UIImage.class completionHandler:^(__kindof id<NSItemProviderReading> object, NSError *error) {
+            UIImage *image = object;
+            (void)error;
+            if (image) {
+                NSString *file = [root stringByAppendingPathComponent:[NSString stringWithFormat:@"photo_%lu.jpg", (unsigned long)i]];
+                CGFloat side = MAX(image.size.width, image.size.height) * image.scale, scale = MIN(1, 4096 / MAX(side, 1));
+                CGSize size = CGSizeMake(image.size.width * image.scale * scale, image.size.height * image.scale * scale);
+                UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+                format.scale = 1;
+                format.opaque = YES;
+                NSData *jpeg = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format]
+                    JPEGDataWithCompressionQuality:0.9 actions:^(UIGraphicsImageRendererContext *context) {
+                        [UIColor.whiteColor setFill];
+                        [context fillRect:(CGRect){ CGPointZero, size }];
+                        [image drawInRect:(CGRect){ CGPointZero, size }];
+                    }];
+                if ([jpeg writeToFile:file atomically:YES]) {
+                    @synchronized(slots) { slots[i] = file; }
+                }
+            }
+            dispatch_group_leave(grp);
+        }];
+    }
+    dispatch_group_notify(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<NSString *> *out = [NSMutableArray array];
+        for (NSString *s in slots) if (s.length > 0) [out addObject:s];
+        NSString *joined = [out componentsJoinedByString:@"\n"];
+        phone_picked(&phone_window, joined.length > 0 ? joined.UTF8String : NULL);
+    });
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
+{
+    (void)controller;
+    NSUInteger count = MIN(urls.count, (NSUInteger)16);
+    if (count == 0) {
+        phone_picked(&phone_window, NULL);
+        return;
+    }
+    NSString *root = [NSTemporaryDirectory() stringByAppendingPathComponent:@"picked"];
+    [NSFileManager.defaultManager removeItemAtPath:root error:nil];
+    [NSFileManager.defaultManager createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (NSUInteger i = 0; i < count; i++) {
+        NSURL *u = urls[i];
+        NSString *name = u.lastPathComponent.length > 0 ? u.lastPathComponent : [NSString stringWithFormat:@"file_%lu", (unsigned long)i];
+        NSString *slot = [root stringByAppendingPathComponent:[NSString stringWithFormat:@"%lu", (unsigned long)i]];
+        [NSFileManager.defaultManager createDirectoryAtPath:slot withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *dst = [slot stringByAppendingPathComponent:name];
+        if ([NSFileManager.defaultManager copyItemAtPath:u.path toPath:dst error:nil]) {
+            [out addObject:dst];
+        } else if (u.path.length > 0) {
+            [out addObject:u.path];
+        }
+    }
+    NSString *joined = [out componentsJoinedByString:@"\n"];
+    phone_picked(&phone_window, joined.length > 0 ? joined.UTF8String : NULL);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller
+{
+    (void)controller;
+    phone_picked(&phone_window, NULL);
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle { return UIStatusBarStyleLightContent; }
