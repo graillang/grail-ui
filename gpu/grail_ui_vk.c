@@ -23,6 +23,7 @@
 #define GUI_MAX_DAMAGE  32u
 #define GUI_MAX_TEX     2048u
 #define GUI_ATLAS_PAGES 12u
+#define GUI_ATLAS_RESERVE 2u
 #define GUI_ATLAS_W     4096u
 #define GUI_ATLAS_H     256u
 
@@ -660,7 +661,7 @@ static void atlas_reset_page(atlas_page *ap)
 int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gui_vk_atlas_rect *out)
 {
     if (!r || !rgba || !out || w == 0 || h == 0) return -1;
-    if (w + 2u > GUI_ATLAS_W || h + 2u > GUI_ATLAS_H) return -1;
+    if (w > GUI_ATLAS_W - 2u || h > GUI_ATLAS_H - 2u) return -1;
 
     uint32_t p = r->atlas_cur % GUI_ATLAS_PAGES;
     if (!atlas_ensure_page(r, p)) return -1;
@@ -746,6 +747,16 @@ void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, 
     if (r->last_submit > 0) {
         gr_queue_wait_idle(r->queue);
         gr_device_collect(r->device);
+    }
+    /* A single cached label can pin a whole page. Retire the next shelves before
+     * any draws pin them, so even a frame touching every old page can append
+     * changing text. Keep the current shelf and allocate pages only on demand. */
+    for (uint32_t i = 1; i <= GUI_ATLAS_RESERVE; ++i) {
+        atlas_page *ap = &r->atlas[(r->atlas_cur + i) % GUI_ATLAS_PAGES];
+        if (ap->tex_id && ap->pen_x > 1u) {
+            atlas_reset_page(ap);
+            ap->dirty = 0; /* The first new pack will schedule the upload. */
+        }
     }
     r->base_count = 0;
     r->over_count = 0;

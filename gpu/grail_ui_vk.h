@@ -41,8 +41,9 @@ int gui_vk_update_texture(gui_vk *r, uint32_t tex_id, uint32_t x, uint32_t y,
                           uint32_t w, uint32_t h, const uint8_t *rgba);
 void gui_vk_destroy_texture(gui_vk *r, uint32_t tex_id);
 
-/* Persistent 4-page GPU shelf atlas for UI text labels (4 bindless slots total forever,
- * batched single upload per dirty page on submit — zero per-label Vulkan allocations). */
+/* Persistent GPU shelf atlas for text labels. After begin_frame, validate cached
+ * rectangles with atlas_gen before drawing and touch every page used by a draw.
+ * Dirty pages upload once per submit; packing never evicts a page used this frame. */
 typedef struct gui_vk_atlas_rect {
     uint32_t tex_id;
     uint32_t page;

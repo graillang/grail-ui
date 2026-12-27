@@ -2,11 +2,12 @@
 CC ?= cc
 CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Werror
 GRAIL_GRAPHICS_INC ?= $(HOME)/grail/graphics/include
+GRAIL_GRAPHICS_LIB_DIR ?= $(HOME)/grail/.work/graphics
 
 WL_PROTO_SRCS := $(wildcard wayland/proto/*-protocol.c)
 WL_PROTO_OBJS := $(WL_PROTO_SRCS:.c=.o)
 
-.PHONY: native gpu wayland shaders clean
+.PHONY: native gpu wayland shaders clean test-atlas
 
 native: gpu wayland
 
@@ -21,6 +22,10 @@ gpu/libgrail_ui_vk.a: gpu/grail_ui_vk.o
 
 gpu: gpu/libgrail_ui_vk.a
 
+test-atlas: gpu/test_atlas.c gpu/libgrail_ui_vk.a
+	$(CC) $(CFLAGS) -UNDEBUG -Igpu $^ -L$(GRAIL_GRAPHICS_LIB_DIR) -lgrail_graphics -lwayland-client -ldl -lm -o gpu/test_atlas
+	./gpu/test_atlas
+
 wayland/proto/%-protocol.o: wayland/proto/%-protocol.c
 	$(CC) $(CFLAGS) -Iwayland/proto -c $< -o $@
 
@@ -33,4 +38,4 @@ wayland/libgrail_wl.a: wayland/grail_wl.o $(WL_PROTO_OBJS)
 wayland: wayland/libgrail_wl.a
 
 clean:
-	rm -f gpu/*.o gpu/*.a wayland/*.o wayland/*.a wayland/proto/*.o
+	rm -f gpu/test_atlas gpu/*.o gpu/*.a wayland/*.o wayland/*.a wayland/proto/*.o
