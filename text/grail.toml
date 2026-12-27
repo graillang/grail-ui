@@ -8,4 +8,4 @@ repository = "https://github.com/graillang/grail-ui"
 [exports]
 ui_bidi = ["Run", "Paragraph", "resolve"]
 ui_edit = ["Editor", "empty", "multiline", "caret_x"]
-ui_type = ["Style", "Run", "raster", "raster_batch", "raster_with_boxes", "Cluster", "Line", "layout", "layout_with_fallback", "raster_with_fallback", "VisualCluster", "VisualLine", "visual_line", "edit_line", "ColorLine", "color_line"]
+ui_type = ["Style", "Run", "raster", "raster_batch", "raster_with_boxes", "Cluster", "Line", "layout", "layout_with_fallback", "raster_with_fallback", "VisualCluster", "VisualLine", "visual_line", "edit_line", "ColorLine", "color_line", "stem_darkening", "measure_width", "edit_stop"]
