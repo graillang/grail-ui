@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Typography (`text/src/ui_type.grl`, `gpu/shaders/ui_quad.frag`)**: implemented Clearstem / macOS CoreText-grade text rendering across all platforms:
+  - Added auto-tapering optical stem darkening (`ui_type::stem_darkening`, enabled by default via `Style.stem_darkening` and applied in-place via `hb_font_set_synthetic_bold` + `hb_font_set_ppem` so advances stay bit-for-bit identical, skipping color emoji and tapering smoothly to zero on Retina/3x and bold/large sizes).
+  - Added dual-polarity `SkMaskGamma` (`gamma = 1.8`, `contrast = 0.25`) coverage compensation (`clearstem_glyph_cov`) in `ui_quad.frag` for monochrome glyphs on both linear HDR scene targets (Layer 0) and UNORM sRGB swapchain targets (Layers 1–3), unifying text weight across all layers and eliminating dark-mode OLED bloom and light-mode washout.
 - **macOS (`cocoa/grail_cocoa.m`)**: load and apply the application Dock/switcher icon (`[NSApp setApplicationIconImage:]`) from the embedded Mach-O `(__DATA,__app_icon)` section, app bundle `Borg.icns`, or sibling `share/borg/` icon files.
 - **Windows (`win32/grail_win32.c`)**: load big and small app icons from PE resource ID 1 (with sibling `share/borg/borg.ico` fallback) for `WNDCLASSEXW`, `WM_SETICON`, and `Shell_NotifyIconW` notifications.
 

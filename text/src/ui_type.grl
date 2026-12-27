@@ -7,7 +7,9 @@ $copy pub struct Style {
     pub weight: f64,
     pub tabular: bool,
     // OpenType opsz in points, independent of display scale. Zero keeps the font default.
-    pub optical_pt: f64 = 0.0
+    pub optical_pt: f64 = 0.0,
+    // Auto-tapering optical stem darkening (Clearstem/CoreText curve) for outline glyphs.
+    pub stem_darkening: bool = true
 }
 
 // Straight white RGBA. Place the top left at (pen + left, baseline - top).
@@ -64,7 +66,46 @@ extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_set_scale(font: CPtr, x: i32, y: i32);
+extern "C" lib "harfbuzz" fn hb_font_set_ppem(font: CPtr, x_ppem: u32, y_ppem: u32);
 extern "C" lib "harfbuzz" fn hb_font_set_variation(font: CPtr, tag: u32, value: f32);
+extern "C" lib "harfbuzz" fn hb_font_set_synthetic_bold(
+    font: CPtr,
+    x_embolden: f32,
+    y_embolden: f32,
+    in_place: i32
+);
+
+// Auto-tapering optical stem darkening in physical pixels (sx, sy), matching
+// Clearstem's CoreText curve ([500,325], [1000,250], [1667,200], [2333,0]):
+// full ~0.25 px horizontal / 0.16 px vertical expansion at 1x 14 px Regular,
+// smoothly tapering on heavier weights and HiDPI/Retina sizes to zero at >=2333 mpx.
+pub fn stem_darkening(px: f64, weight: f64) -> (f64, f64) {
+    if !(px >= 4.0 && px <= 256.0) {
+        return (0.0, 0.0);
+    }
+    w := weight.max(100.0).min(900.0);
+    stem_per_1000 := if w <= 400.0 {
+        48.0 + (w - 100.0) * 27.0 / 300.0
+    } else if w <= 700.0 {
+        75.0 + (w - 400.0) * 26.0 / 300.0
+    } else {
+        101.0 + (w - 700.0) * 17.0 / 200.0
+    };
+    scaled_stem := stem_per_1000 * px;
+    y_mpx := if scaled_stem <= 500.0 {
+        325.0
+    } else if scaled_stem <= 1000.0 {
+        325.0 + (scaled_stem - 500.0) * (250.0 - 325.0) / 500.0
+    } else if scaled_stem <= 1667.0 {
+        250.0 + (scaled_stem - 1000.0) * (200.0 - 250.0) / 667.0
+    } else if scaled_stem < 2333.0 {
+        200.0 + (scaled_stem - 1667.0) * (0.0 - 200.0) / 666.0
+    } else {
+        0.0
+    };
+    sx := (y_mpx / 1000.0).min(1.0);
+    (sx, sx * (2.0 / 3.0))
+}
 extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
 extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
@@ -156,10 +197,19 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
             return None;
         }
         scale := (style.px * 64.0 + 0.5).i32();
+        ppem := (style.px + 0.5).u32();
         hb_font_set_scale(f, scale, scale);
+        hb_font_set_ppem(f, ppem, ppem);
         hb_font_set_variation(f, 0x77676874, style.weight.f32()); // wght
         if style.optical_pt > 0.0 {
             hb_font_set_variation(f, 0x6f70737a, style.optical_pt.f32()); // opsz
+        }
+        if style.stem_darkening {
+            (sx, sy) := stem_darkening(style.px, style.weight);
+            if sx > 0.0 {
+                // in_place=1 preserves glyph advances bit-for-bit while expanding stems.
+                hb_font_set_synthetic_bold(f, (sx / style.px).f32(), (sy / style.px).f32(), 1);
+            }
         }
         Some(f)
     }
@@ -249,7 +299,18 @@ unsafe fn substitute(
         return Some(base);
     }
     if other.*.is_null() {
-        Some(font) := unsafe { open_font(fallback, style) } else {
+        alt_style := if face == 2 {
+            Style {
+                px: style.px,
+                weight: style.weight,
+                tabular: style.tabular,
+                optical_pt: style.optical_pt,
+                stem_darkening: false,
+            }
+        } else {
+            style
+        };
+        Some(font) := unsafe { open_font(fallback, alt_style) } else {
             return Some(base);
         };
         other.* = font;

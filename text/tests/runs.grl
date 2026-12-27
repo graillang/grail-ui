@@ -153,6 +153,28 @@ fn main() {
     }
     assert(ones.advance > ui_type::raster(&font, "1111", regular).expect("proportional").advance);
 
+    // Clearstem auto-tapering optical stem darkening: full at 1x body sizes,
+    // tapers gently on 2x Retina / bold weights, zero on large/3x sizes, and
+    // preserves glyph advances bit-for-bit.
+    (sd14x, sd14y) := ui_type::stem_darkening(14.0, 400.0);
+    (sd28x, sd28y) := ui_type::stem_darkening(28.0, 400.0);
+    (sd42x, sd42y) := ui_type::stem_darkening(42.0, 400.0);
+    (sd14b, _) := ui_type::stem_darkening(14.0, 700.0);
+    (sd3x, _) := ui_type::stem_darkening(3.0, 400.0);
+    assert(sd14x > 0.24 && sd14x < 0.255 && (sd14y - sd14x * (2.0 / 3.0)).abs() < 1e-6);
+    assert(sd28x > 0.06 && sd28x < 0.08 && sd28y > 0.04);
+    assert(sd42x == 0.0 && sd42y == 0.0 && sd3x == 0.0);
+    assert(sd14b < sd14x && sd14b > 0.15);
+    raw_style := ui_type::Style { px: 13.0, weight: 400.0, tabular: false, stem_darkening: false };
+    raw_factory := ui_type::raster(&font, "Factory", raw_style).expect("raw Factory");
+    assert(factory.advance == raw_factory.advance);
+    assert(ink(&factory) > ink(&raw_factory));
+    big_on := ui_type::Style { px: 42.0, weight: 400.0, tabular: false, stem_darkening: true };
+    big_off := ui_type::Style { px: 42.0, weight: 400.0, tabular: false, stem_darkening: false };
+    r_big_on := ui_type::raster(&font, "Factory", big_on).expect("big on");
+    r_big_off := ui_type::raster(&font, "Factory", big_off).expect("big off");
+    assert(r_big_on.advance == r_big_off.advance && r_big_on.rgba == r_big_off.rgba);
+
     // Optical size changes the design, not the raster scale or the weight.
     mut heading := ui_type::Style { px: 20.0, weight: 600.0, tabular: false };
     normal := ui_type::raster(&font, "Factory", heading).expect("default opsz");

@@ -47,6 +47,43 @@ vec3 lin_to_srgb(vec3 c) {
     return clamp(mix(lo, hi, step(vec3(0.0031308), c)), vec3(0.0), vec3(1.0));
 }
 
+float srgb_to_lin_1(float c) {
+    c = clamp(c, 0.0, 1.0);
+    return (c <= 0.04045) ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+float lin_to_srgb_1(float c) {
+    c = max(c, 0.0);
+    float v = (c <= 0.0031308) ? (c * 12.92) : (1.055 * pow(c, 1.0 / 2.4) - 0.055);
+    return clamp(v, 0.0, 1.0);
+}
+
+// Clearstem / CoreText SkMaskGamma (gamma = 1.8, contrast = 0.25) dual-polarity
+// glyph coverage compensation. Maps both linear HDR scene targets (encode_srgb == 0)
+// and UNORM sRGB swapchain targets (encode_srgb != 0) onto the same perceptual
+// CoreText blending curve so text weight matches across Layer 0 and Layers 1-3.
+float clearstem_glyph_cov(float cov, vec3 col_lin, uint encode_srgb) {
+    if (cov <= 0.0) return 0.0;
+    if (cov >= 1.0) return 1.0;
+    float fg_lin = dot(max(col_lin, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
+    float src = lin_to_srgb_1(fg_lin);
+    float light_fg = smoothstep(0.36, 0.46, src);
+    float dst = mix(0.94, 0.08, light_fg);
+    float lin_src = pow(max(src, 1e-6), 1.8);
+    float lin_dst = pow(max(dst, 1e-6), 1.8);
+    float srca = cov + (1.0 - cov) * (0.25 * lin_dst) * cov;
+    float srgb_out = pow(mix(lin_dst, lin_src, srca), 1.0 / 1.8);
+    if (encode_srgb != 0u) {
+        float diff = src - dst;
+        return (abs(diff) > 0.05) ? clamp((srgb_out - dst) / diff, 0.0, 1.0) : srca;
+    }
+    float ls = srgb_to_lin_1(src);
+    float ld = srgb_to_lin_1(dst);
+    float lo = srgb_to_lin_1(srgb_out);
+    float ldiff = ls - ld;
+    return (abs(ldiff) > 0.02) ? clamp((lo - ld) / ldiff, 0.0, 1.0) : srca;
+}
+
 // Normalized G2 squircle SDF in true Euclidean pixels
 float sd_squircle_raw(vec2 p, vec2 half_sz, float r, float n) {
     float expand = (n > 2.5) ? 1.38 : 1.0;
@@ -112,8 +149,6 @@ void main() {
             // pr.params.z = sweep_mode (0=none, 1=tool lift toward white, 2=status sunburst)
             // pr.params.x = sweep_center_x (physical px), pr.params.y = sweep_half_px (physical px)
             // pr.bot_col.rgb = sunburst mid color (linear), pr.brd_col.rgb = sunburst peak color (linear)
-            float cov = tex.a;
-            float a = cov * pr.top_col.a;
             vec3 col_lin = pr.top_col.rgb;
             if (pr.params.z > 0.5 && pr.params.y > 0.5) {
                 float d = abs(v_pos.x - pr.params.x) / pr.params.y;
@@ -136,6 +171,8 @@ void main() {
                     col_lin = srgb_to_lin(mix(srgb_base, target, smoothstep(0.0, 0.25, crest)));
                 }
             }
+            float cov = clearstem_glyph_cov(tex.a, col_lin, pc.encode_srgb);
+            float a = cov * pr.top_col.a;
             vec3 rgb = (pc.encode_srgb != 0u) ? lin_to_srgb(col_lin) : col_lin;
             o_color = vec4(rgb * a, a);
         }
