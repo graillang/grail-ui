@@ -125,7 +125,9 @@ void gui_wl_stop_scroll(gui_wl *w);
 uint32_t gui_wl_generation(const gui_wl *w);
 /* 1 once after the app returns from the background, when its connections are likely dead. */
 int gui_wl_take_resumed(gui_wl *w);
-/* 1 once after the OS reports a network route or interface change (Wi-Fi/cellular/VPN). */
+/* Elapsed suspend-inclusive background duration (ms) for the most recent resume, once; 0 if none. */
+uint64_t gui_wl_take_bg_ms(gui_wl *w);
+/* 1 once after the OS reports a meaningful network route or interface change (Wi-Fi/cellular/VPN). */
 int gui_wl_take_net_changed(gui_wl *w);
 /* A link the system opened the app with, once; the length, or 0. */
 size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap);
@@ -139,7 +141,9 @@ void gui_wl_dictate_cancel(gui_wl *w);
 int gui_wl_dictate_poll(gui_wl *w, char *out, size_t cap);
 /* Push notification token: returns provider (1 = APNs, 2 = FCM, 0 = none) and writes UTF-8 token. */
 int gui_wl_push_token(gui_wl *w, char *out, size_t cap);
-/* Hardware-backed secret storage (iOS Keychain / Android Keystore AES-256-GCM, excluded from backup). */
+/* Hardware-backed secret storage (iOS Keychain / Android Keystore AES-256-GCM, excluded from backup).
+ * gui_wl_secret_get returns >= 0 (byte length) if found, -1 if genuinely absent, or -2 if the
+ * hardware store is temporarily unavailable, invalidated, or returned an error. */
 int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t len);
 int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap);
 int gui_wl_secret_del(gui_wl *w, const char *key);

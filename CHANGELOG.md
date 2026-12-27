@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Mobile lifecycle, network fingerprinting, and secret-store hardening (`phone/grail_phone.{h,c}`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`, `ios/grail_ios.m`, `wayland/grail_wl.h`)**:
+  - Added suspend-inclusive background duration reporting (`gui_wl_take_bg_ms`) via Android `SystemClock.elapsedRealtime()` / `CLOCK_BOOTTIME` and iOS `mach_continuous_time()`.
+  - Filtered noisy network-change callbacks on both Android (`NetworkCallback` active-handle + transport/validated + interface/IPv4/IPv6-presence fingerprint) and iOS (`NWPathMonitor` status/interface/expensive/constrained/IP-family signature) so signal/bandwidth/privacy-IP jitter no longer triggers spurious reconnects.
+  - Hardened mobile secret storage: `gui_wl_secret_get` now distinguishes genuinely missing keys (`-1`) from temporarily unavailable/invalidated stores (`-2`), Android reads never generate a replacement master key (`lookupMasterKey` vs `getOrCreateMasterKey`) and retry transient Keystore faults once, and iOS writes use `SecItemUpdate` before `SecItemAdd` instead of delete-before-add.
+
 - **Mobile touch selection (`phone/grail_phone.{h,c}`)**: added 380 ms stationary long-press-to-select + drag extension (`GUI_WL_POINTER_BUTTON` down with word-select click count -> `GUI_WL_POINTER_MOVE` with button mask -> button up on release) and double/triple-tap click-count tracking on Android and iOS, and pinned `.grail-toolchain` to Grail `f09ae7350`.
 - **Typography (`text/src/ui_type.grl`, `gpu/shaders/ui_quad.frag`)**: implemented Clearstem / macOS CoreText-grade text rendering across all platforms:
   - Added auto-tapering optical stem darkening (`ui_type::stem_darkening`, enabled by default via `Style.stem_darkening` and applied in-place via `hb_font_set_synthetic_bold` + `hb_font_set_ppem` so advances stay bit-for-bit identical, skipping color emoji and tapering smoothly to zero on Retina/3x and bold/large sizes).

@@ -27,8 +27,25 @@ static int wakes, waiting; /* events since the UI thread last waited; whether it
 static uint32_t pixel_w, pixel_h;
 static NSString *opened_link;
 static int was_backgrounded;
+static uint64_t bg_at_ms;
 static nw_path_monitor_t net_monitor;
 static int net_seen_initial;
+static uint32_t last_path_sig;
+
+static uint32_t ios_path_signature(nw_path_t path)
+{
+    if (!path) return 0u;
+    uint32_t sig = (uint32_t)nw_path_get_status(path) & 0xfu;
+    if (nw_path_uses_interface_type(path, nw_interface_type_wifi)) sig |= 1u << 4;
+    if (nw_path_uses_interface_type(path, nw_interface_type_cellular)) sig |= 1u << 5;
+    if (nw_path_uses_interface_type(path, nw_interface_type_wired)) sig |= 1u << 6;
+    if (nw_path_uses_interface_type(path, nw_interface_type_other)) sig |= 1u << 7;
+    if (nw_path_is_expensive(path)) sig |= 1u << 8;
+    if (nw_path_is_constrained(path)) sig |= 1u << 9;
+    if (nw_path_has_ipv4(path)) sig |= 1u << 10;
+    if (nw_path_has_ipv6(path)) sig |= 1u << 11;
+    return sig;
+}
 
 void phone_wake(gui_wl *w)
 {
@@ -611,8 +628,14 @@ static void *run_app(void *arg)
         if (net_monitor) {
             nw_path_monitor_set_queue(net_monitor, dispatch_queue_create("ml.grail.net", DISPATCH_QUEUE_SERIAL));
             nw_path_monitor_set_update_handler(net_monitor, ^(nw_path_t path) {
-                (void)path;
-                if (!net_seen_initial) { net_seen_initial = 1; return; }
+                uint32_t sig = ios_path_signature(path);
+                if (!net_seen_initial) {
+                    net_seen_initial = 1;
+                    last_path_sig = sig;
+                    return;
+                }
+                if (sig == last_path_sig) return;
+                last_path_sig = sig;
                 phone_net_changed(&phone_window);
             });
             nw_path_monitor_start(net_monitor);
@@ -640,8 +663,11 @@ static void *run_app(void *arg)
     if (!phone_window.generation) phone_window.generation = 1; /* the layer outlives the background */
     [view_of() measure];
     if (was_backgrounded) {
+        uint64_t now = phone_boottime_ms();
+        uint64_t bg = (bg_at_ms && now >= bg_at_ms) ? (now - bg_at_ms) : 0ull;
         was_backgrounded = 0;
-        phone_resumed(&phone_window);
+        bg_at_ms = 0ull;
+        phone_resumed_ms(&phone_window, bg);
     }
 }
 
@@ -651,6 +677,7 @@ static void *run_app(void *arg)
     struct timespec most = { 2, 0 };
     (void)scene;
     was_backgrounded = 1;
+    bg_at_ms = phone_boottime_ms();
     phone_window.surface = NULL;
     phone_event(&phone_window, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
     pthread_mutex_lock(&wait_lock);
@@ -833,17 +860,24 @@ int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t le
     (void)w;
     if (!key || !key[0] || (!data && len > 0)) return -1;
     NSString *acct = @(key);
+    NSData *payload = [NSData dataWithBytes:data length:len];
     NSDictionary *q = @{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"ml.borg.secrets",
         (__bridge id)kSecAttrAccount: acct,
     };
-    SecItemDelete((__bridge CFDictionaryRef)q);
+    NSDictionary *attrs = @{
+        (__bridge id)kSecValueData: payload,
+        (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+    };
+    OSStatus st = SecItemUpdate((__bridge CFDictionaryRef)q, (__bridge CFDictionaryRef)attrs);
+    if (st == errSecSuccess) return 0;
+    if (st != errSecItemNotFound) return -1;
     NSDictionary *item = @{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"ml.borg.secrets",
         (__bridge id)kSecAttrAccount: acct,
-        (__bridge id)kSecValueData: [NSData dataWithBytes:data length:len],
+        (__bridge id)kSecValueData: payload,
         (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
     };
     return SecItemAdd((__bridge CFDictionaryRef)item, NULL) == errSecSuccess ? 0 : -1;
@@ -853,7 +887,7 @@ int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
 {
     CFTypeRef res = NULL;
     (void)w;
-    if (!key || !key[0] || !out || !cap) return -1;
+    if (!key || !key[0] || !out || !cap) return -2;
     NSDictionary *q = @{
         (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
         (__bridge id)kSecAttrService: @"ml.borg.secrets",
@@ -861,9 +895,11 @@ int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
         (__bridge id)kSecReturnData: @YES,
         (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
     };
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &res) != errSecSuccess || !res) return -1;
+    OSStatus st = SecItemCopyMatching((__bridge CFDictionaryRef)q, &res);
+    if (st == errSecItemNotFound) return -1;
+    if (st != errSecSuccess || !res) return -2;
     NSData *data = CFBridgingRelease(res);
-    if (![data isKindOfClass:[NSData class]] || data.length > cap) return -1;
+    if (![data isKindOfClass:[NSData class]] || data.length > cap) return -2;
     if (data.length > 0) memcpy(out, data.bytes, data.length);
     return (int)data.length;
 }

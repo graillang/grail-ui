@@ -16,6 +16,7 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.ImageDecoder;
 import android.net.ConnectivityManager;
+import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -24,6 +25,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.util.Collections;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.WindowInsetsController;
@@ -82,7 +88,12 @@ public class GrailActivity extends NativeActivity {
     private Runnable stopTimeout;
     private ConnectivityManager connectivityManager;
     private ConnectivityManager.NetworkCallback netCallback;
-    private volatile boolean netSeenInitial;
+    private final Object netLock = new Object();
+    private boolean netSeenInitial;
+    private long activeNetHandle = -1L;
+    private int activeNetCapsSig = -1;
+    private String activeNetLinkSig = null;
+    private long bgAtElapsedMs = 0L;
 
     private static native void edit(int backspaces, String text);
 
@@ -91,6 +102,8 @@ public class GrailActivity extends NativeActivity {
     private static native void link();
 
     private static native void netChanged();
+
+    private static native void resumedWithBgMs(long bgMs);
 
     private static native void picked(String path);
 
@@ -106,11 +119,19 @@ public class GrailActivity extends NativeActivity {
 
     private static final String KEYSTORE_ALIAS = "ml.borg.master_key";
 
-    private SecretKey masterKey() throws Exception {
+    private SecretKey lookupMasterKey() throws Exception {
         KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
         ks.load(null);
-        if (ks.containsAlias(KEYSTORE_ALIAS)) {
-            return (SecretKey) ks.getKey(KEYSTORE_ALIAS, null);
+        if (!ks.containsAlias(KEYSTORE_ALIAS)) {
+            return null;
+        }
+        return (SecretKey) ks.getKey(KEYSTORE_ALIAS, null);
+    }
+
+    private SecretKey getOrCreateMasterKey() throws Exception {
+        SecretKey existing = lookupMasterKey();
+        if (existing != null) {
+            return existing;
         }
         KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
         kg.init(new KeyGenParameterSpec.Builder(
@@ -141,7 +162,7 @@ public class GrailActivity extends NativeActivity {
     public boolean secretSet(String key, byte[] data) {
         try {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.ENCRYPT_MODE, masterKey());
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateMasterKey());
             byte[] iv = cipher.getIV();
             byte[] ct = cipher.doFinal(data);
             File f = secretFile(key);
@@ -150,6 +171,7 @@ public class GrailActivity extends NativeActivity {
                 out.write(iv.length);
                 out.write(iv);
                 out.write(ct);
+                out.getFD().sync();
             }
             return tmp.renameTo(f);
         } catch (Exception e) {
@@ -157,11 +179,21 @@ public class GrailActivity extends NativeActivity {
         }
     }
 
-    public byte[] secretGet(String key) {
+    /**
+     * Reads an encrypted secret without ever generating a new master key.
+     * Returns >= 0 byte count on success, -1 if genuinely absent, or -2 if the keystore is
+     * temporarily unavailable, the master key alias was invalidated, or decryption/IO failed.
+     */
+    public int secretRead(String key, byte[] out) {
+        if (key == null || key.isEmpty() || out == null) return -2;
+        File f = secretFile(key);
+        if (!f.exists()) return -1;
+        if (!f.isFile()) return -2;
+        byte[] raw;
         try {
-            File f = secretFile(key);
-            if (!f.isFile()) return null;
-            byte[] raw = new byte[(int) f.length()];
+            long flen = f.length();
+            if (flen < 2 || flen > 1024 * 1024) return -2;
+            raw = new byte[(int) flen];
             try (FileInputStream in = new FileInputStream(f)) {
                 int off = 0;
                 while (off < raw.length) {
@@ -169,16 +201,39 @@ public class GrailActivity extends NativeActivity {
                     if (n <= 0) break;
                     off += n;
                 }
+                if (off != raw.length) return -2;
             }
-            if (raw.length < 2) return null;
-            int ivLen = raw[0] & 0xff;
-            if (ivLen < 12 || 1 + ivLen >= raw.length) return null;
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, masterKey(), new GCMParameterSpec(128, raw, 1, ivLen));
-            return cipher.doFinal(raw, 1 + ivLen, raw.length - 1 - ivLen);
         } catch (Exception e) {
-            return null;
+            return -2;
         }
+        int ivLen = raw[0] & 0xff;
+        if (ivLen < 12 || 1 + ivLen >= raw.length) return -2;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                SecretKey mk = lookupMasterKey();
+                if (mk == null) return -2;
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, mk, new GCMParameterSpec(128, raw, 1, ivLen));
+                byte[] pt = cipher.doFinal(raw, 1 + ivLen, raw.length - 1 - ivLen);
+                if (pt.length > out.length) return -2;
+                System.arraycopy(pt, 0, out, 0, pt.length);
+                return pt.length;
+            } catch (Exception e) {
+                if (attempt == 0) {
+                    try { Thread.sleep(25); } catch (InterruptedException ignored) {}
+                }
+            }
+        }
+        return -2;
+    }
+
+    public byte[] secretGet(String key) {
+        byte[] buf = new byte[4096];
+        int n = secretRead(key, buf);
+        if (n < 0) return null;
+        byte[] res = new byte[n];
+        System.arraycopy(buf, 0, res, 0, n);
+        return res;
     }
 
     public boolean secretDel(String key) {
@@ -272,33 +327,135 @@ public class GrailActivity extends NativeActivity {
         });
     }
 
+    private static int capsFingerprint(NetworkCapabilities caps) {
+        if (caps == null) return 0;
+        int sig = 0;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) sig |= 1;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) sig |= 2;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) sig |= 4;
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) sig |= 8;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) sig |= 16;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) sig |= 32;
+        if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) sig |= 64;
+        return sig;
+    }
+
+    private static String linkFingerprint(LinkProperties props) {
+        if (props == null) return "";
+        String iface = props.getInterfaceName();
+        ArrayList<String> v4 = new ArrayList<>();
+        boolean hasGlobalV6 = false;
+        for (LinkAddress la : props.getLinkAddresses()) {
+            InetAddress addr = la.getAddress();
+            if (addr == null || addr.isLoopbackAddress() || addr.isLinkLocalAddress()) continue;
+            if (addr instanceof Inet4Address) {
+                v4.add(addr.getHostAddress());
+            } else if (addr instanceof Inet6Address) {
+                hasGlobalV6 = true;
+            }
+        }
+        Collections.sort(v4);
+        StringBuilder sb = new StringBuilder();
+        sb.append(iface != null ? iface : "");
+        sb.append('|');
+        for (int i = 0; i < v4.size(); i++) {
+            if (i > 0) sb.append(',');
+            sb.append(v4.get(i));
+        }
+        sb.append(hasGlobalV6 ? "|v6" : "|no6");
+        return sb.toString();
+    }
+
     private void registerNetworkWatch() {
         try {
             ConnectivityManager cm = getSystemService(ConnectivityManager.class);
             if (cm == null) return;
             ConnectivityManager.NetworkCallback cb = new ConnectivityManager.NetworkCallback() {
-                private void bump() {
-                    if (!netSeenInitial) {
-                        netSeenInitial = true;
-                        return;
-                    }
-                    netChanged();
-                }
-
                 @Override
-                public void onAvailable(Network network) { bump(); }
+                public void onAvailable(Network network) {
+                    long handle = network.getNetworkHandle();
+                    int cSig = -1;
+                    String lSig = null;
+                    try { cSig = capsFingerprint(cm.getNetworkCapabilities(network)); } catch (RuntimeException ignored) {}
+                    try { lSig = linkFingerprint(cm.getLinkProperties(network)); } catch (RuntimeException ignored) {}
+                    boolean fire = false;
+                    synchronized (netLock) {
+                        if (!netSeenInitial) {
+                            netSeenInitial = true;
+                            activeNetHandle = handle;
+                            if (cSig >= 0) activeNetCapsSig = cSig;
+                            if (lSig != null) activeNetLinkSig = lSig;
+                            return;
+                        }
+                        if (handle != activeNetHandle
+                                || (cSig >= 0 && cSig != activeNetCapsSig)
+                                || (lSig != null && !lSig.equals(activeNetLinkSig))) {
+                            activeNetHandle = handle;
+                            if (cSig >= 0) activeNetCapsSig = cSig;
+                            if (lSig != null) activeNetLinkSig = lSig;
+                            fire = true;
+                        }
+                    }
+                    if (fire) netChanged();
+                }
 
                 @Override
                 public void onLost(Network network) {
-                    netSeenInitial = true;
-                    netChanged();
+                    long handle = network.getNetworkHandle();
+                    boolean fire = false;
+                    synchronized (netLock) {
+                        netSeenInitial = true;
+                        if (activeNetHandle == -1L || handle == activeNetHandle) {
+                            activeNetHandle = -1L;
+                            activeNetCapsSig = -1;
+                            activeNetLinkSig = null;
+                            fire = true;
+                        }
+                    }
+                    if (fire) netChanged();
                 }
 
                 @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) { bump(); }
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                    long handle = network.getNetworkHandle();
+                    int cSig = capsFingerprint(caps);
+                    boolean fire = false;
+                    synchronized (netLock) {
+                        if (!netSeenInitial) {
+                            netSeenInitial = true;
+                            activeNetHandle = handle;
+                            activeNetCapsSig = cSig;
+                            return;
+                        }
+                        if (handle != activeNetHandle || cSig != activeNetCapsSig) {
+                            activeNetHandle = handle;
+                            activeNetCapsSig = cSig;
+                            fire = true;
+                        }
+                    }
+                    if (fire) netChanged();
+                }
 
                 @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties props) { bump(); }
+                public void onLinkPropertiesChanged(Network network, LinkProperties props) {
+                    long handle = network.getNetworkHandle();
+                    String lSig = linkFingerprint(props);
+                    boolean fire = false;
+                    synchronized (netLock) {
+                        if (!netSeenInitial) {
+                            netSeenInitial = true;
+                            activeNetHandle = handle;
+                            activeNetLinkSig = lSig;
+                            return;
+                        }
+                        if (handle != activeNetHandle || !lSig.equals(activeNetLinkSig)) {
+                            activeNetHandle = handle;
+                            activeNetLinkSig = lSig;
+                            fire = true;
+                        }
+                    }
+                    if (fire) netChanged();
+                }
             };
             cm.registerDefaultNetworkCallback(cb);
             connectivityManager = cm;
@@ -477,6 +634,22 @@ public class GrailActivity extends NativeActivity {
     /** Called by native code when the caret moved or the text changed other than by typing. */
     public void forget() {
         runOnUiThread(() -> field.forget());
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (bgAtElapsedMs > 0L) {
+            long elapsed = SystemClock.elapsedRealtime() - bgAtElapsedMs;
+            bgAtElapsedMs = 0L;
+            resumedWithBgMs(elapsed > 0L ? elapsed : 0L);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        bgAtElapsedMs = SystemClock.elapsedRealtime();
+        super.onStop();
     }
 
     @Override

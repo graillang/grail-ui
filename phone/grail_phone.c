@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#ifdef GRAIL_IOS
+#include <mach/mach_time.h>
+#endif
 
 #define SLOP 8.0f
 #define FLING_RATE 2.3582f /* ln 0.78 / ln 0.9, from Android\'s OverScroller */
@@ -18,6 +21,27 @@ uint64_t gui_wl_ticks_ns(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+}
+
+uint64_t phone_boottime_ms(void)
+{
+#ifdef GRAIL_IOS
+    static mach_timebase_info_data_t tb;
+    if (tb.denom == 0) mach_timebase_info(&tb);
+    uint64_t ticks = mach_continuous_time();
+    if (tb.denom == 0) return 0ull;
+    return (uint64_t)(((__uint128_t)ticks * tb.numer) / ((__uint128_t)tb.denom * 1000000ull));
+#elif defined(CLOCK_BOOTTIME)
+    struct timespec t;
+    if (clock_gettime(CLOCK_BOOTTIME, &t) == 0)
+        return (uint64_t)t.tv_sec * 1000ull + (uint64_t)t.tv_nsec / 1000000ull;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000ull + (uint64_t)t.tv_nsec / 1000000ull;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000ull + (uint64_t)t.tv_nsec / 1000000ull;
+#endif
 }
 
 void phone_event(gui_wl *w, uint32_t kind, uint32_t code, uint32_t flags, float x, float y, const char *text)
@@ -314,8 +338,10 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
     phone_pump(w, 0);
     /* Without a surface there is nothing to draw, and the system wants the app still. */
     if (!w->surface && !w->closed) {
+        uint64_t bg0 = phone_boottime_ms();
         while (!w->surface && !w->closed) phone_pump(w, -1);
-        __atomic_store_n(&w->resumed, 1, __ATOMIC_RELEASE);
+        uint64_t bg1 = phone_boottime_ms();
+        phone_resumed_ms(w, bg1 >= bg0 ? (bg1 - bg0) : 0ull);
     }
     for (;;) {
         uint64_t now;
@@ -368,9 +394,20 @@ float gui_wl_origin_x(const gui_wl *w) { return w->inset[0]; }
 float gui_wl_origin_y(const gui_wl *w) { return w->inset[1]; }
 float gui_wl_below(const gui_wl *w) { return w->inset[3]; }
 uint32_t gui_wl_generation(const gui_wl *w) { return w->generation; }
-void phone_resumed(gui_wl *w) { __atomic_store_n(&w->resumed, 1, __ATOMIC_RELEASE); phone_wake(w); }
+void phone_resumed_ms(gui_wl *w, uint64_t bg_ms)
+{
+    if (bg_ms > 0) {
+        uint64_t cur = __atomic_load_n(&w->bg_ms, __ATOMIC_RELAXED);
+        while (bg_ms > cur && !__atomic_compare_exchange_n(
+                &w->bg_ms, &cur, bg_ms, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+    }
+    __atomic_store_n(&w->resumed, 1, __ATOMIC_RELEASE);
+    phone_wake(w);
+}
+void phone_resumed(gui_wl *w) { phone_resumed_ms(w, 0ull); }
 void phone_net_changed(gui_wl *w) { __atomic_store_n(&w->net_changed, 1, __ATOMIC_RELEASE); phone_wake(w); }
 int gui_wl_take_resumed(gui_wl *w) { return __atomic_exchange_n(&w->resumed, 0, __ATOMIC_ACQ_REL); }
+uint64_t gui_wl_take_bg_ms(gui_wl *w) { return __atomic_exchange_n(&w->bg_ms, 0ull, __ATOMIC_ACQ_REL); }
 int gui_wl_take_net_changed(gui_wl *w) { return __atomic_exchange_n(&w->net_changed, 0, __ATOMIC_ACQ_REL); }
 float gui_wl_scale(const gui_wl *w) { return w->scale; }
 int gui_wl_focused(const gui_wl *w) { return w->focused; }

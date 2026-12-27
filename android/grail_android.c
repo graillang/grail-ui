@@ -275,6 +275,12 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_netChanged(JNIEnv *env, jc
     phone_net_changed(&phone_window);
 }
 
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_resumedWithBgMs(JNIEnv *env, jclass c, jlong bg_ms)
+{
+    (void)env; (void)c;
+    phone_resumed_ms(&phone_window, bg_ms > 0 ? (uint64_t)bg_ms : 0ull);
+}
+
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_key(JNIEnv *env, jclass c, jint code)
 {
     uint32_t mapped = hid(code);
@@ -559,20 +565,24 @@ int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t le
 int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
 {
     JNIEnv *env = env_of(w);
-    int got = -1;
-    if (!key || !key[0] || !out || !cap) return -1;
-    if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
+    int got = -2;
+    if (!key || !key[0] || !out || !cap) return -2;
+    if ((*env)->PushLocalFrame(env, 16) != 0) return -2;
     {
         jobject activity = app_of(w)->activity->clazz;
         jclass ac = (*env)->GetObjectClass(env, activity);
-        jmethodID m = (*env)->GetMethodID(env, ac, "secretGet", "(Ljava/lang/String;)[B");
-        if (m && !threw(env)) {
-            jbyteArray arr = (jbyteArray)(*env)->CallObjectMethod(env, activity, m, (*env)->NewStringUTF(env, key));
-            if (!threw(env) && arr) {
-                jsize n = (*env)->GetArrayLength(env, arr);
+        jmethodID m = (*env)->GetMethodID(env, ac, "secretRead", "(Ljava/lang/String;[B)I");
+        jbyteArray arr = (*env)->NewByteArray(env, (jsize)cap);
+        if (m && arr && !threw(env)) {
+            jint n = (*env)->CallIntMethod(env, activity, m, (*env)->NewStringUTF(env, key), arr);
+            if (!threw(env)) {
                 if (n >= 0 && (size_t)n <= cap) {
                     if (n > 0) (*env)->GetByteArrayRegion(env, arr, 0, n, (jbyte *)out);
                     got = (int)n;
+                } else if (n == -1) {
+                    got = -1;
+                } else {
+                    got = -2;
                 }
             }
         }
