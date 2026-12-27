@@ -622,9 +622,16 @@ public class GrailActivity extends NativeActivity {
                 field.setFocusableInTouchMode(true);
                 field.forget();
                 field.requestFocus();
-                keyboard.showSoftInput(field, 0);
+                if (keyboard != null && !keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)) {
+                    field.post(() -> {
+                        if (field.isFocusable()) {
+                            field.requestFocus();
+                            keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
+                        }
+                    });
+                }
             } else {
-                keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
+                if (keyboard != null) keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0);
                 field.clearFocus();
                 field.setFocusable(false);
             }

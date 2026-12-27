@@ -381,13 +381,14 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_dictated(JNIEnv *env, jcla
     phone_dictate_done(&phone_window, tn ? tbuf : NULL, en ? ebuf : NULL);
 }
 
-/* Shows or hides the on-screen keyboard; asked again while it is up, forgets what was typed: the
- * caret is somewhere else. */
+/* Shows or hides the on-screen keyboard. Always calls typing(true) when enabled so tapping
+ * back into the composer reopens the keyboard even after system Back/gesture dismissal or dictation
+ * (matching iOS gui_wl_set_text_input). */
 void gui_wl_set_text_input(gui_wl *w, int enabled, int32_t x, int32_t y, int32_t width, int32_t height)
 {
     (void)x; (void)y; (void)width; (void)height;
-    if (enabled && w->text_input) call_activity(w, "forget", "()V", JNI_FALSE);
-    else if (enabled != w->text_input) call_activity(w, "typing", "(Z)V", enabled ? JNI_TRUE : JNI_FALSE);
+    if (enabled) call_activity(w, "typing", "(Z)V", JNI_TRUE);
+    else if (w->text_input) call_activity(w, "typing", "(Z)V", JNI_FALSE);
     w->text_input = enabled;
 }
 

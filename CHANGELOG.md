@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Android soft keyboard (`grail_android.c`, `GrailActivity.java`): `gui_wl_set_text_input(w, 1, ...)` now always invokes `typing(true)` (with a posted `showSoftInput` retry if the first call is deferred) so tapping back into an editor reopens the keyboard reliably after dictation or system Back dismissal.
 - **Mobile lifecycle, network fingerprinting, and secret-store hardening (`phone/grail_phone.{h,c}`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`, `ios/grail_ios.m`, `wayland/grail_wl.h`)**:
   - Added suspend-inclusive background duration reporting (`gui_wl_take_bg_ms`) via Android `SystemClock.elapsedRealtime()` / `CLOCK_BOOTTIME` and iOS `mach_continuous_time()`.
   - Filtered noisy network-change callbacks on both Android (`NetworkCallback` active-handle + transport/validated + interface/IPv4/IPv6-presence fingerprint) and iOS (`NWPathMonitor` status/interface/expensive/constrained/IP-family signature) so signal/bandwidth/privacy-IP jitter no longer triggers spurious reconnects.
