@@ -1,5 +1,4 @@
 module ui_type;
-use strings;
 use ui_bidi;
 
 // Physical pixels per em, OpenType wght and tabular figures (tnum).
@@ -8,12 +7,14 @@ $copy pub struct Style {
     pub weight: f64,
     pub tabular: bool,
     // OpenType opsz in points, independent of display scale. Zero keeps the font default.
-    pub optical_pt: f64 = 0.0
+    pub optical_pt: f64 = 0.0,
+    // Auto-tapering optical stem darkening (Clearstem/CoreText curve) for outline glyphs.
+    pub stem_darkening: bool = true
 }
 
 // Straight white RGBA. Place the top left at (pen + left, baseline - top).
 pub struct Run {
-    pub rgba: u8[],
+    pub rgba: []u8,
     pub w: i64,
     pub h: i64,
     pub left: i64,
@@ -65,7 +66,46 @@ extern "C" lib "harfbuzz" fn hb_face_destroy(face: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_create(face: CPtr) -> CPtr;
 extern "C" lib "harfbuzz" fn hb_font_destroy(font: CPtr);
 extern "C" lib "harfbuzz" fn hb_font_set_scale(font: CPtr, x: i32, y: i32);
+extern "C" lib "harfbuzz" fn hb_font_set_ppem(font: CPtr, x_ppem: u32, y_ppem: u32);
 extern "C" lib "harfbuzz" fn hb_font_set_variation(font: CPtr, tag: u32, value: f32);
+extern "C" lib "harfbuzz" fn hb_font_set_synthetic_bold(
+    font: CPtr,
+    x_embolden: f32,
+    y_embolden: f32,
+    in_place: i32
+);
+
+// Auto-tapering optical stem darkening in physical pixels (sx, sy), matching
+// Clearstem's CoreText curve ([500,325], [1000,250], [1667,200], [2333,0]):
+// full ~0.25 px horizontal / 0.16 px vertical expansion at 1x 14 px Regular,
+// smoothly tapering on heavier weights and HiDPI/Retina sizes to zero at >=2333 mpx.
+pub fn stem_darkening(px: f64, weight: f64) -> (f64, f64) {
+    if !(px >= 4.0 && px <= 256.0) {
+        return (0.0, 0.0);
+    }
+    w := weight.max(100.0).min(900.0);
+    stem_per_1000 := if w <= 400.0 {
+        48.0 + (w - 100.0) * 27.0 / 300.0
+    } else if w <= 700.0 {
+        75.0 + (w - 400.0) * 26.0 / 300.0
+    } else {
+        101.0 + (w - 700.0) * 17.0 / 200.0
+    };
+    scaled_stem := stem_per_1000 * px;
+    y_mpx := if scaled_stem <= 500.0 {
+        325.0
+    } else if scaled_stem <= 1000.0 {
+        325.0 + (scaled_stem - 500.0) * (250.0 - 325.0) / 500.0
+    } else if scaled_stem <= 1667.0 {
+        250.0 + (scaled_stem - 1000.0) * (200.0 - 250.0) / 667.0
+    } else if scaled_stem < 2333.0 {
+        200.0 + (scaled_stem - 1667.0) * (0.0 - 200.0) / 666.0
+    } else {
+        0.0
+    };
+    sx := (y_mpx / 1000.0).min(1.0);
+    (sx, sx * (2.0 / 3.0))
+}
 extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
 extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
@@ -115,9 +155,9 @@ extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_buffer(image: CPtr) -> C
 extern "C" lib "harfbuzz-raster" fn hb_raster_image_get_extents(image: CPtr, extents: &mut Extents);
 
 struct Shaped {
-    infos: Info[],
-    positions: Position[],
-    alternate: u8[] = []
+    infos: []Info,
+    positions: []Position,
+    alternate: []u8 = []
 }
 
 // READONLY: the caller must keep the borrowed bytes alive until font_destroy.
@@ -157,10 +197,19 @@ unsafe fn open_font(font: &[u8], style: Style) -> CPtr? {
             return None;
         }
         scale := (style.px * 64.0 + 0.5).i32();
+        ppem := (style.px + 0.5).u32();
         hb_font_set_scale(f, scale, scale);
+        hb_font_set_ppem(f, ppem, ppem);
         hb_font_set_variation(f, 0x77676874, style.weight.f32()); // wght
         if style.optical_pt > 0.0 {
             hb_font_set_variation(f, 0x6f70737a, style.optical_pt.f32()); // opsz
+        }
+        if style.stem_darkening {
+            (sx, sy) := stem_darkening(style.px, style.weight);
+            if sx > 0.0 {
+                // in_place=1 preserves glyph advances bit-for-bit while expanding stems.
+                hb_font_set_synthetic_bold(f, (sx / style.px).f32(), (sy / style.px).f32(), 1);
+            }
         }
         Some(f)
     }
@@ -250,12 +299,23 @@ unsafe fn substitute(
         return Some(base);
     }
     if other.*.is_null() {
-        let Some(font) = unsafe { open_font(fallback, style) } else {
+        alt_style := if face == 2 {
+            Style {
+                px: style.px,
+                weight: style.weight,
+                tabular: style.tabular,
+                optical_pt: style.optical_pt,
+                stem_darkening: false,
+            }
+        } else {
+            style
+        };
+        Some(font) := unsafe { open_font(fallback, alt_style) } else {
             return Some(base);
         };
         other.* = font;
     }
-    let Some(alt) = unsafe { shape(other.*, text, style.tabular, limit, direction, script) } else {
+    Some(alt) := unsafe { shape(other.*, text, style.tabular, limit, direction, script) } else {
         return Some(base);
     };
     if !ascending(&base) || !ascending(&alt) {
@@ -398,7 +458,7 @@ pub fn raster_with_fallback(font: &[u8], fallback: &[u8], text: &[u8], style: St
 // pointer escapes the borrowed byte slice. One result per input, in order.
 pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
     font: &[u8],
-    labels: &string[],
+    labels: &[string],
     style: Style,
     mut receive: F
 ) {
@@ -406,7 +466,7 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
         return;
     }
     unsafe {
-        let Some(f) = open_font(font, style) else {
+        Some(f) := open_font(font, style) else {
             for i in labels.len() {
                 receive(i, None);
             }
@@ -414,7 +474,7 @@ pub fn raster_batch<F: FnMut(u64, Run?) -> ()>(
         };
         defer hb_font_destroy(f);
         for i in labels.len() {
-            if let Some(run) = shape(f, labels[i].bytes(), style.tabular, 1024) {
+            if Some(run) := shape(f, labels[i].bytes(), style.tabular, 1024) {
                 receive(i, draw_run(f, CPtr::null(), &run, false));
             } else {
                 receive(i, None);
@@ -521,10 +581,10 @@ unsafe fn draw_run(
 
 // HarfBuzz stores bottom row first. Ignore padding, and keep straight
 // white even in transparent texels so filtered edges can be tinted.
-fn pixels(mask: u8[], e: Extents, pen: i64, glyphs: u64) -> Run? {
+fn pixels(mask: []u8, e: Extents, pen: i64, glyphs: u64) -> Run? {
     w := e.w.u64();
     h := e.h.u64();
-    mut rgba := u8[]::with_capacity(4 * w * h);
+    mut rgba := []u8::with_capacity(4 * w * h);
     mut ink := false;
     for row in h {
         offset := (h - 1 - row) * e.stride.u64();
@@ -567,14 +627,14 @@ pub struct Line {
     pub start: u64,
     pub end: u64,
     pub advance: f64,
-    pub clusters: Cluster[],
+    pub clusters: []Cluster,
     pub color: bool = false
 }
 
 // HarfBuzz defaults to monotone grapheme clusters. Only ascending (LTR)
 // runs are supported. Keep missing glyph advances, not their outlines.
 fn metrics(run: &Shaped, start: u64, end: u64) -> Line? {
-    mut clusters := Cluster[];
+    mut clusters := []Cluster();
     mut color := false;
     mut pen: i64 = 0;
     mut i: u64 = 0;
@@ -652,10 +712,10 @@ unsafe fn wrap(
     width: f64,
     start: u64,
     end: u64,
-    lines: &mut Line[]
+    lines: &mut []Line
 ) -> bool {
     if start == end {
-        lines.push(Line { start: start, end: end, advance: 0.0, clusters: Cluster[] });
+        lines.push(Line { start: start, end: end, advance: 0.0, clusters: []Cluster() });
         return true;
     }
     run := unsafe { colored(f, fallback, other, emoji, color, text[start..end], style, 4096) } ?? return false;
@@ -694,7 +754,24 @@ unsafe fn wrap(
 
 // One bounded LTR fragment. Hard breaks separate lines but do not belong
 // to their byte ranges. Even the final empty line is a caret destination.
-pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> Line[] {
+pub fn measure_width(font: &[u8], fallback: &[u8], text: &[u8], style: Style) -> f64? {
+    if text.len() == 0 { return Some(0.0); }
+    if text.len() > 4096 || !text.is_utf8() { return None; }
+    unsafe {
+        f := open_font(font, style)?;
+        defer hb_font_destroy(f);
+        mut other := CPtr::null();
+        defer { if !other.is_null() { hb_font_destroy(other); } }
+        run := resolve(f, fallback, &mut other, text, style, 4096)?;
+        mut adv: f64 = 0.0;
+        for pos in &run.positions {
+            adv += pos.dx.f64() / 64.0;
+        }
+        Some(adv)
+    }
+}
+
+pub fn layout(font: &[u8], text: &[u8], style: Style, width: f64) -> []Line {
     layout_with_fallback(font, b"", text, style, width)
 }
 
@@ -705,16 +782,16 @@ pub fn layout_with_fallback(
     style: Style,
     width: f64,
     emoji: &[u8] = b""
-) -> Line[] {
+) -> []Line {
     if text.len() > 4096 || !text.is_utf8() || width != width {
-        return Line[];
+        return []Line();
     }
     unsafe {
-        f := open_font(font, style) ?? return Line[];
+        f := open_font(font, style) ?? return []Line();
         defer hb_font_destroy(f);
         // Allow for outline overhang and a two-em mask within raster limits.
         cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
-        mut lines := Line[];
+        mut lines := []Line();
         mut other := CPtr::null();
         mut color := CPtr::null();
         mut start: u64 = 0;
@@ -726,7 +803,7 @@ pub fn layout_with_fallback(
             if !wrap(f, emoji, &mut color, fallback, &mut other, text, style, width.min(cap), start, end, &mut lines) {
                 hb_font_destroy(color);
                 hb_font_destroy(other);
-                return Line[];
+                return []Line();
             }
             start = end + 1;
             if start < text.len() && text[end] == 13 && text[start] == 10 {
@@ -749,7 +826,7 @@ $copy pub struct VisualCluster {
 }
 
 pub struct VisualLine {
-    pub clusters: VisualCluster[],
+    pub clusters: []VisualCluster,
     pub advance: f64,
     pub image: Run
 }
@@ -758,12 +835,12 @@ pub struct VisualLine {
 // for edits. Offsets are relative to the same paragraph as visual_line.
 pub fn edit_line(line: &VisualLine, start: u64, end: u64) -> Line? {
     if end <= start || end - start > 4096 { return None; }
-    mut span := u64[0; end - start];
+    mut span := []u64[0; end - start];
     for i, c in &line.clusters {
         if c.start < start || c.end <= c.start || c.end > end { return None; }
         span[c.start - start] = i + 1;
     }
-    mut clusters := Cluster[];
+    mut clusters := []Cluster();
     mut at := start;
     while at < end {
         index := span[at - start];
@@ -784,8 +861,8 @@ $copy struct Item {
 
 // Follow the preceding strong script for Common/Inherited, or the first
 // strong script for leading punctuation. All-neutral runs keep Common.
-fn scripts(text: &[u8], start: u64, end: u64) -> Item[] {
-    mut parts := Item[];
+fn scripts(text: &[u8], start: u64, end: u64) -> []Item {
+    mut parts := []Item();
     mut at := start;
     mut script: u32 = 0x5a797979; // Zyyy
     unicode := unsafe { hb_unicode_funcs_get_default() };
@@ -808,7 +885,7 @@ fn valid_line(text: &[u8], runs: &[ui_bidi::Run]) -> bool {
     if text.len() > 4096 || runs.len() == 0 || runs.len() > 1024 || !text.is_utf8() {
         return false;
     }
-    mut used := u8[0; text.len()];
+    mut used := []u8[0; text.len()];
     mut start := text.len();
     mut end: u64 = 0;
     mut total: u64 = 0;
@@ -848,7 +925,7 @@ pub fn visual_line(
         defer hb_font_destroy(f);
         mut other := CPtr::null();
         mut glyphs := Shaped { infos: [], positions: [] };
-        mut clusters := VisualCluster[];
+        mut clusters := []VisualCluster();
         ok := compose(f, fallback, &mut other, text, style, runs, &mut glyphs, &mut clusters);
         defer hb_font_destroy(other);
         if !ok {
@@ -867,7 +944,7 @@ unsafe fn compose(
     style: Style,
     runs: &[ui_bidi::Run],
     glyphs: &mut Shaped,
-    clusters: &mut VisualCluster[]
+    clusters: &mut []VisualCluster
 ) -> bool {
     mut x := 0.0;
     for span in runs {
@@ -1068,7 +1145,7 @@ unsafe fn paint(f: CPtr, run: &Shaped, outline: &Run, rgb: u32) -> Run? {
         }
         // Bottom-up premultiplied BGRA to top-down straight RGBA.
         data := buf.to_vec<u8>(stride * h.u64());
-        mut rgba := u8[]::with_capacity(4 * w.u64() * h.u64());
+        mut rgba := []u8::with_capacity(4 * w.u64() * h.u64());
         mut ink := false;
         for y in h.u64() {
             for x in w.u64() {
