@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Mobile touch selection (`phone/grail_phone.{h,c}`)**: added 380 ms stationary long-press-to-select + drag extension (`GUI_WL_POINTER_BUTTON` down with word-select click count -> `GUI_WL_POINTER_MOVE` with button mask -> button up on release) and double/triple-tap click-count tracking on Android and iOS, and pinned `.grail-toolchain` to Grail `f09ae7350`.
 - **Typography (`text/src/ui_type.grl`, `gpu/shaders/ui_quad.frag`)**: implemented Clearstem / macOS CoreText-grade text rendering across all platforms:
   - Added auto-tapering optical stem darkening (`ui_type::stem_darkening`, enabled by default via `Style.stem_darkening` and applied in-place via `hb_font_set_synthetic_bold` + `hb_font_set_ppem` so advances stay bit-for-bit identical, skipping color emoji and tapering smoothly to zero on Retina/3x and bold/large sizes).
   - Added dual-polarity `SkMaskGamma` (`gamma = 1.8`, `contrast = 0.25`) coverage compensation (`clearstem_glyph_cov`) in `ui_quad.frag` for monochrome glyphs on both linear HDR scene targets (Layer 0) and UNORM sRGB swapchain targets (Layers 1–3), unifying text weight across all layers and eliminating dark-mode OLED bloom and light-mode washout.

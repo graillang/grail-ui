@@ -113,17 +113,35 @@ static void release_speed(const gui_wl *w, uint64_t now, float *vx, float *vy)
     *vy = (float)-((used * ty - t * y) / d);
 }
 
+#define PHONE_LONG_PRESS_NS 380000000ull
+#define PHONE_MULTI_TAP_NS  350000000ull
+#define PHONE_MULTI_TAP_PX  28.0f
+
+static void check_long_press(gui_wl *w)
+{
+    if (!w->pressed || w->scrolling || w->selecting || w->caught) return;
+    if (gui_wl_ticks_ns() - w->down_ns < PHONE_LONG_PRESS_NS) return;
+    w->selecting = 1;
+    w->tap_count = 0;
+    /* Long-press starts word selection and stays pressed so finger drag extends it. */
+    phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (2u << 16), 1u, w->down_x, w->down_y, NULL);
+    phone_wake(w);
+}
+
 void phone_down(gui_wl *w, float x, float y, uint64_t at)
 {
     w->x = w->down_x = x;
     w->y = w->down_y = y;
     w->pressed = 1;
     w->scrolling = 0;
+    w->selecting = 0;
+    w->down_ns = gui_wl_ticks_ns();
     w->caught = w->fling_s > 0.0f; /* a touch that stops a fling is no tap */
     w->fling_s = 0.0f;
     w->samples = 0;
     sample(w, x, y, at);
     phone_event(w, GUI_WL_POINTER_MOVE, 0, 0, x, y, NULL);
+    phone_wake(w);
 }
 
 void phone_history(gui_wl *w, float x, float y, uint64_t at)
@@ -136,10 +154,24 @@ void phone_move(gui_wl *w, float x, float y, uint64_t at, int up)
 {
     float far = hypotf(x - w->down_x, y - w->down_y);
     if (!w->pressed) return;
+    if (!w->selecting && !w->scrolling && far < SLOP) check_long_press(w);
+    if (w->selecting) {
+        w->x = x;
+        w->y = y;
+        phone_event(w, GUI_WL_POINTER_MOVE, 1u, 0u, x, y, NULL);
+        if (up) {
+            w->pressed = 0;
+            w->selecting = 0;
+            phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 0u, x, y, NULL);
+        }
+        phone_wake(w);
+        return;
+    }
     if (!up || x != w->x || y != w->y) sample(w, x, y, at);
     if (!w->scrolling && far >= SLOP) {
         /* The slack is not made up for: that would be a jump. */
         w->scrolling = 1;
+        w->tap_count = 0;
         w->x = w->down_x + (x - w->down_x) * SLOP / far;
         w->y = w->down_y + (y - w->down_y) * SLOP / far;
     }
@@ -175,18 +207,36 @@ void phone_move(gui_wl *w, float x, float y, uint64_t at, int up)
             w->fling_ns = gui_wl_ticks_ns();
         }
     } else if (w->caught) {
+        w->tap_count = 0;
         scroll(w, 0.0f, 0.0f, PHONE_END);
     } else {
-        phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 1u, w->x, w->y, NULL);
-        phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 0u, w->x, w->y, NULL);
+        uint64_t now = gui_wl_ticks_ns();
+        if (w->tap_count > 0 && now - w->last_tap_ns <= PHONE_MULTI_TAP_NS
+            && hypotf(w->x - w->last_tap_x, w->y - w->last_tap_y) <= PHONE_MULTI_TAP_PX) {
+            w->tap_count = w->tap_count < 3u ? w->tap_count + 1u : 1u;
+        } else {
+            w->tap_count = 1u;
+        }
+        w->last_tap_ns = now;
+        w->last_tap_x = w->x;
+        w->last_tap_y = w->y;
+        uint32_t btn = 1u | (w->tap_count << 16);
+        phone_event(w, GUI_WL_POINTER_BUTTON, btn, 1u, w->x, w->y, NULL);
+        phone_event(w, GUI_WL_POINTER_BUTTON, btn, 0u, w->x, w->y, NULL);
     }
     phone_wake(w);
 }
 
 void phone_cancel(gui_wl *w)
 {
-    if (w->pressed && w->scrolling) scroll(w, 0.0f, 0.0f, PHONE_END);
+    if (w->pressed && w->selecting) {
+        phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 0u, w->x, w->y, NULL);
+    } else if (w->pressed && w->scrolling) {
+        scroll(w, 0.0f, 0.0f, PHONE_END);
+    }
     w->pressed = 0;
+    w->scrolling = 0;
+    w->selecting = 0;
     w->fling_s = 0.0f;
 }
 
@@ -271,6 +321,7 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         uint64_t now;
         int left;
         fling(w);
+        check_long_press(w);
         if (take(w, out, 1)) {
             if (out->kind == GUI_WL_TEXT || out->kind == GUI_WL_KEY) w->taken_ns = gui_wl_ticks_ns();
             if (out->kind == GUI_WL_TEXT) memcpy(w->last_text, out->text, sizeof(w->last_text));
@@ -283,6 +334,14 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         if (timeout_ms >= 0 && now >= end) return 0;
         left = timeout_ms < 0 ? -1 : (int)((end - now + 999999ull) / 1000000ull);
         if (w->fling_s > 0.0f && !w->pressed && (left < 0 || left > 2)) left = 2;
+        if (w->pressed && !w->scrolling && !w->selecting && !w->caught) {
+            uint64_t elapsed = now >= w->down_ns ? (now - w->down_ns) : 0ull;
+            int wait_lp = elapsed >= PHONE_LONG_PRESS_NS
+                ? 1
+                : (int)((PHONE_LONG_PRESS_NS - elapsed + 999999ull) / 1000000ull);
+            if (wait_lp < 1) wait_lp = 1;
+            if (left < 0 || left > wait_lp) left = wait_lp;
+        }
         phone_pump(w, left);
         if (!w->surface && !w->closed) return gui_wl_wait_event(w, out, timeout_ms);
     }

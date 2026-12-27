@@ -26,7 +26,11 @@ struct gui_wl {
     int focused, closed, resumed, net_changed, text_input;
     /* The gesture. */
     float x, y, down_x, down_y; /* logical */
-    int pressed, scrolling, caught;
+    int pressed, scrolling, selecting, caught;
+    uint64_t down_ns;
+    uint64_t last_tap_ns;
+    float last_tap_x, last_tap_y;
+    uint32_t tap_count;
     struct { float x, y; uint64_t at; } sample[PHONE_SAMPLES];
     uint32_t samples;
     float fling_s, fling_x, fling_y, fling_done; /* how long, how far, the part travelled */
