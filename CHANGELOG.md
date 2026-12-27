@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added SDF Archive (`icon_kind = 13`) and Unarchive/Restore (`icon_kind = 14`) vector icons to `ui_quad.frag`.
 - Fixed newly typed text and changing status labels vanishing in long sessions. The GPU text atlas now makes room before cached labels can pin every page, without adding textures or evicting any queued draw.
 - Android soft keyboard (`grail_android.c`, `GrailActivity.java`): `gui_wl_set_text_input(w, 1, ...)` now always invokes `typing(true)` (with a posted `showSoftInput` retry if the first call is deferred) so tapping back into an editor reopens the keyboard reliably after dictation or system Back dismissal.
 - **Mobile lifecycle, network fingerprinting, and secret-store hardening (`phone/grail_phone.{h,c}`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`, `ios/grail_ios.m`, `wayland/grail_wl.h`)**:

@@ -108,6 +108,11 @@ float sd_squircle_px(vec2 p, vec2 half_sz, float r, float n) {
     return d / max(length(g), 0.72);
 }
 
+float sd_rbox(vec2 p, vec2 b, float r) {
+    vec2 q = abs(p) - b + vec2(r);
+    return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
 float sd_seg(vec2 p, vec2 a, vec2 b) {
     vec2 pa = p - a, ba = b - a;
     float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
@@ -528,6 +533,51 @@ void main() {
         float lid_cov = 1.0 - smoothstep(-aa, aa, d_lids);
         float pupil_cov = 1.0 - smoothstep(-aa, aa, d_pupil);
         float cov = max(lid_cov, pupil_cov);
+        float a_out = cov * pr.top_col.a;
+        if (a_out <= 0.001) discard;
+        vec3 col_lin = pr.top_col.rgb;
+        if (pc.encode_srgb != 0u) {
+            vec3 sr = lin_to_srgb(col_lin) + ign_dither(gl_FragCoord.xy) / 255.0;
+            o_color = vec4(clamp(sr, vec3(0.0), vec3(1.0)) * a_out, a_out);
+        } else {
+            o_color = vec4(col_lin * a_out, a_out);
+        }
+        return;
+    }
+
+    if (kind == 13 || kind == 14) {
+        // Crisp Lucide / SF-Symbol-style Archive (13) and Unarchive/Restore (14) SDF icons
+        vec2 center = pr.rect.xy + pr.rect.zw * 0.5;
+        float sz = max(pr.params.x, 4.0);
+        float hw = max(pr.params.z, 1.0) / sz * 0.5;
+        vec2 p = (v_pos - center) / sz;
+        vec2 q = vec2(abs(p.x), p.y);
+
+        // Sleek overhanging rounded lid: y in [-0.76, -0.34], x in [-0.86, 0.86]
+        float d_lid = abs(sd_rbox(p - vec2(0.0, -0.55), vec2(0.86, 0.21), 0.13));
+
+        // Box side walls + smooth rounded bottom corners (center (±0.52, 0.54), r = 0.18)
+        float d_wall = sd_seg(q, vec2(0.70, -0.34), vec2(0.70, 0.54));
+        float d_arc = (q.x >= 0.52 && q.y >= 0.54)
+            ? abs(length(q - vec2(0.52, 0.54)) - 0.18)
+            : min(length(q - vec2(0.70, 0.54)), length(q - vec2(0.52, 0.72)));
+
+        float d_shape;
+        if (kind == 13) {
+            // Archive: closed bottom + crisp centered recessed drawer handle
+            float d_bot = sd_seg(q, vec2(0.0, 0.72), vec2(0.52, 0.72));
+            float d_slot = sd_seg(q, vec2(0.0, 0.15), vec2(0.24, 0.15));
+            d_shape = min(min(d_lid, d_wall), min(min(d_arc, d_bot), d_slot)) - hw;
+        } else {
+            // Unarchive (Restore): wide open bottom gateway + airy upward restore arrow
+            float d_bot = sd_seg(q, vec2(0.45, 0.72), vec2(0.52, 0.72));
+            float d_stem = sd_seg(p, vec2(0.0, 0.84), vec2(0.0, 0.02));
+            float d_head = sd_seg(q, vec2(0.0, 0.02), vec2(0.28, 0.30));
+            d_shape = min(min(d_lid, d_wall), min(min(d_arc, d_bot), min(d_stem, d_head))) - hw;
+        }
+
+        float aa = 0.72 / sz;
+        float cov = 1.0 - smoothstep(-aa, aa, d_shape);
         float a_out = cov * pr.top_col.a;
         if (a_out <= 0.001) discard;
         vec3 col_lin = pr.top_col.rgb;
