@@ -15,6 +15,7 @@
 /* Flags of a finger's GUI_WL_POINTER_SCROLL, and of events that never merge with the one before. */
 #define PHONE_END (1u << 3)
 #define PHONE_DRAG (1u << 4)
+#define PHONE_CANCEL (1u << 5) /* combined with END when the system took the gesture */
 #define PHONE_ONCE (1u << 8)
 
 struct gui_wl {

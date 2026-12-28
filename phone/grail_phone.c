@@ -256,7 +256,7 @@ void phone_cancel(gui_wl *w)
     if (w->pressed && w->selecting) {
         phone_event(w, GUI_WL_POINTER_BUTTON, 1u | (1u << 16), 0u, w->x, w->y, NULL);
     } else if (w->pressed && w->scrolling) {
-        scroll(w, 0.0f, 0.0f, PHONE_END);
+        scroll(w, 0.0f, 0.0f, PHONE_END | PHONE_CANCEL);
     }
     w->pressed = 0;
     w->scrolling = 0;

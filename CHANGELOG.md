@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Phone scroll events distinguish cancelled drags from finger lifts on Android and iOS. A cancelled drag still sends the normal stop flag.
 - Added SDF Archive (`icon_kind = 13`) and Unarchive/Restore (`icon_kind = 14`) vector icons to `ui_quad.frag`.
 - Fixed newly typed text and changing status labels vanishing in long sessions. The GPU text atlas now makes room before cached labels can pin every page, without adding textures or evicting any queued draw.
 - Android soft keyboard (`grail_android.c`, `GrailActivity.java`): `gui_wl_set_text_input(w, 1, ...)` now always invokes `typing(true)` (with a posted `showSoftInput` retry if the first call is deferred) so tapping back into an editor reopens the keyboard reliably after dictation or system Back dismissal.
