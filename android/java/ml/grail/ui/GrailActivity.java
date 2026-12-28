@@ -79,6 +79,7 @@ public class GrailActivity extends NativeActivity {
     private int nextNotifId = 1000;
 
     private Field field;
+    private Runnable removeBackCallback;
     private SpeechRecognizer recognizer;
     private boolean pendingDictate;
     private boolean dictating;
@@ -251,6 +252,13 @@ public class GrailActivity extends NativeActivity {
             throw new IllegalStateException(e);
         }
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= 33) {
+            // Default priority leaves the IME first refusal. Only a committed gesture navigates.
+            android.window.OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
+            android.window.OnBackInvokedCallback back = () -> key(KeyEvent.KEYCODE_BACK);
+            dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+            removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(back);
+        }
         applyDarkSystemBars();
         ensureNotificationChannel();
         field = new Field(this);
@@ -670,7 +678,17 @@ public class GrailActivity extends NativeActivity {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        key(KeyEvent.KEYCODE_BACK);
+    }
+
+    @Override
     protected void onDestroy() {
+        if (removeBackCallback != null) {
+            removeBackCallback.run();
+            removeBackCallback = null;
+        }
         pendingDictate = false;
         teardownDictate();
         if (connectivityManager != null && netCallback != null) {

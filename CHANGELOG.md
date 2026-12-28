@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Android system Back gestures and buttons reach the native event loop on Android 13 and later, after the keyboard has had a chance to dismiss.
 - Phone scroll events distinguish cancelled drags from finger lifts on Android and iOS. A cancelled drag still sends the normal stop flag.
 - Added SDF Archive (`icon_kind = 13`) and Unarchive/Restore (`icon_kind = 14`) vector icons to `ui_quad.frag`.
 - Fixed newly typed text and changing status labels vanishing in long sessions. The GPU text atlas now makes room before cached labels can pin every page, without adding textures or evicting any queued draw.
