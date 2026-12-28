@@ -1,6 +1,7 @@
 package ml.grail.ui;
 
 import android.Manifest;
+import android.app.Dialog;
 import android.app.NativeActivity;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -42,6 +43,9 @@ import java.util.ArrayList;
 import java.util.List;
 import android.text.Editable;
 import android.text.InputType;
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -49,6 +53,13 @@ import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.MediaController;
+import android.widget.TextView;
+import android.widget.Toast;
+import android.widget.VideoView;
+import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -57,6 +68,7 @@ import android.security.keystore.KeyProperties;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -79,6 +91,8 @@ public class GrailActivity extends NativeActivity {
     private int nextNotifId = 1000;
 
     private Field field;
+    private Dialog mediaDialog;
+    private VideoView mediaVideo;
     private Runnable removeBackCallback;
     private SpeechRecognizer recognizer;
     private boolean pendingDictate;
@@ -621,6 +635,79 @@ public class GrailActivity extends NativeActivity {
         }
     }
 
+    /** Only the app's local, content-addressed media cache. Never parse caller input as a URI. */
+    public boolean playMedia(String path) {
+        File file = new File(path);
+        File root = getFilesDir();
+        String relative = "borg/v2/blob-cache/" + file.getName();
+        if (!file.equals(new File(root, relative))
+                || !file.getName().matches("[0-9a-f]{64}\\.(mp4|m4a|mov|webm|mkv|aac|mp3|ogg|flac|wav)")) return false;
+        try {
+            if (!file.getCanonicalFile().equals(new File(root.getCanonicalFile(), relative))
+                    || !file.isFile() || file.length() > (32L << 20)) return false;
+            // A playlist renamed to a media extension must not reach the player.
+            byte[] header = new byte[12];
+            try (DataInputStream in = new DataInputStream(new FileInputStream(file))) { in.readFully(header); }
+            String h = new String(header, StandardCharsets.ISO_8859_1);
+            if (!(h.startsWith("ftyp", 4) || h.startsWith("moov", 4) || h.startsWith("mdat", 4)
+                    || h.startsWith("\u001aE\u00df\u00a3") || h.startsWith("OggS") || h.startsWith("fLaC")
+                    || (h.startsWith("RIFF") && h.startsWith("WAVE", 8)) || h.startsWith("ID3")
+                    || (header[0] == -1 && (header[1] & 0xe0) == 0xe0))) return false;
+        } catch (IOException e) {
+            return false;
+        }
+        runOnUiThread(() -> showMedia(file));
+        return true;
+    }
+
+    private void showMedia(File file) {
+        if (mediaDialog != null || isFinishing() || isDestroyed() || !hasWindowFocus()) return;
+        Dialog dialog = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar);
+        Context context = dialog.getContext();
+        FrameLayout frame = new FrameLayout(context);
+        frame.setFitsSystemWindows(true);
+        frame.setBackgroundColor(0xff000000);
+        VideoView video = new VideoView(context);
+        frame.addView(video, new FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER));
+        TextView audio = new TextView(context);
+        audio.setText("Audio");
+        audio.setTextSize(20);
+        audio.setVisibility(View.GONE);
+        frame.addView(audio, new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER));
+        MediaController controls = new MediaController(context) {
+            @Override public void show(int timeout) {
+                super.show(audio.getVisibility() == View.VISIBLE ? 0 : timeout);
+            }
+        };
+        video.setMediaController(controls);
+        Button close = new Button(context);
+        close.setText("Close");
+        close.setOnClickListener(v -> dialog.dismiss());
+        frame.addView(close, new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP | Gravity.START));
+        dialog.setContentView(frame);
+        dialog.setOnDismissListener(d -> {
+            controls.hide();
+            video.stopPlayback();
+            mediaDialog = null;
+            mediaVideo = null;
+        });
+        video.setOnPreparedListener(mp -> {
+            audio.setVisibility(mp.getVideoWidth() == 0 ? View.VISIBLE : View.GONE);
+            video.post(() -> { if (dialog.isShowing()) controls.show(); });
+        });
+        video.setOnCompletionListener(mp -> controls.show(0));
+        video.setOnErrorListener((mp, what, extra) -> {
+            dialog.dismiss();
+            Toast.makeText(this, "Unable to play this media", Toast.LENGTH_SHORT).show();
+            return true;
+        });
+        mediaDialog = dialog;
+        mediaVideo = video;
+        dialog.show();
+        video.setVideoURI(Uri.fromFile(file));
+        video.start(); // the caller's Play tap; never restart on resume
+    }
+
     /** Called by native code: shows or hides the keyboard. */
     public void typing(boolean on) {
         runOnUiThread(() -> {
@@ -669,6 +756,7 @@ public class GrailActivity extends NativeActivity {
 
     @Override
     protected void onPause() {
+        if (mediaVideo != null) mediaVideo.pause();
         super.onPause();
         if (dictating || pendingDictate) {
             pendingDictate = false;
@@ -685,6 +773,7 @@ public class GrailActivity extends NativeActivity {
 
     @Override
     protected void onDestroy() {
+        if (mediaDialog != null) mediaDialog.dismiss();
         if (removeBackCallback != null) {
             removeBackCallback.run();
             removeBackCallback = null;

@@ -3,6 +3,7 @@
  * UIKit keeps the main thread; the application's app_main_v1 runs on its own. What it shares with
  * Android - events, gestures, waiting - is in phone/. */
 #import <AVFoundation/AVFoundation.h>
+#import <AVKit/AVKit.h>
 #import <Network/Network.h>
 #import <PhotosUI/PhotosUI.h>
 #import <Security/Security.h>
@@ -15,8 +16,10 @@
 #include "grail_phone.h"
 
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 
 extern int32_t app_main_v1(void);
@@ -698,6 +701,8 @@ static void *run_app(void *arg)
 - (void)sceneWillResignActive:(UIScene *)scene
 {
     (void)scene;
+    AVPlayerViewController *media = (AVPlayerViewController *)self.window.rootViewController.presentedViewController;
+    if ([media isKindOfClass:AVPlayerViewController.class]) [media.player pause];
     if (dict_active) phone_dictate_cancel(&phone_window);
     phone_window.focused = 0;
     phone_event(&phone_window, GUI_WL_FOCUS, 0, 0u, 0.0f, 0.0f, NULL);
@@ -852,6 +857,52 @@ int gui_wl_open_url(gui_wl *w, const char *url)
     (void)w;
     if (!to) return -1;
     dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:to options:@{} completionHandler:nil]; });
+    return 0;
+}
+
+int gui_wl_play_media(gui_wl *w, const char *path)
+{
+    const char *base = getenv("XDG_CONFIG_HOME");
+    if (!w || !base || !path || path[0] != '/') return -1;
+    NSString *file = [NSString stringWithUTF8String:path];
+    if (!file) return -1;
+    NSString *name = file.lastPathComponent;
+    NSString *pattern = @"^[0-9a-f]{64}\\.(mp4|m4a|mov|webm|mkv|aac|mp3|ogg|flac|wav)\\z";
+    if ([name rangeOfString:pattern options:NSRegularExpressionSearch].location == NSNotFound) return -1;
+    NSString *suffix = [@"borg/v2/blob-cache" stringByAppendingPathComponent:name];
+    NSString *config = @(base);
+    NSString *resolved = [config.stringByResolvingSymlinksInPath stringByAppendingPathComponent:suffix];
+    if (![file isEqualToString:[config stringByAppendingPathComponent:suffix]] ||
+        ![file.stringByResolvingSymlinksInPath isEqualToString:resolved]) return -1;
+    struct stat st;
+    if (lstat(path, &st) || !S_ISREG(st.st_mode) || st.st_size > (32 << 20)) return -1;
+    unsigned char h[12];
+    FILE *in = fopen(path, "rb");
+    if (!in) return -1;
+    size_t n = fread(h, 1, sizeof(h), in);
+    fclose(in);
+    if (n != sizeof(h) || !(memcmp(h + 4, "ftyp", 4) == 0 || memcmp(h + 4, "moov", 4) == 0 || memcmp(h + 4, "mdat", 4) == 0 ||
+        memcmp(h, "\x1a\x45\xdf\xa3", 4) == 0 || memcmp(h, "OggS", 4) == 0 || memcmp(h, "fLaC", 4) == 0 ||
+        (memcmp(h, "RIFF", 4) == 0 && memcmp(h + 8, "WAVE", 4) == 0) || memcmp(h, "ID3", 3) == 0 ||
+        (h[0] == 0xff && (h[1] & 0xe0) == 0xe0))) return -1;
+    NSURL *url = [NSURL fileURLWithPath:file isDirectory:NO];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *root = view_of().window.rootViewController;
+        if (!root || root.presentedViewController || !phone_window.focused || dict_active) return;
+        // Even a local file can contain references to remote or neighboring resources.
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{
+            AVURLAssetReferenceRestrictionsKey: @(AVAssetReferenceRestrictionForbidAll)
+        }];
+        AVPlayerViewController *media = [[AVPlayerViewController alloc] init];
+        media.modalPresentationStyle = UIModalPresentationFullScreen;
+        media.allowsPictureInPicturePlayback = NO;
+        media.updatesNowPlayingInfoCenter = NO;
+        media.player = [AVPlayer playerWithPlayerItem:[AVPlayerItem playerItemWithAsset:asset]];
+        media.player.allowsExternalPlayback = NO;
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [root presentViewController:media animated:YES completion:nil];
+        [media.player play];
+    });
     return 0;
 }
 

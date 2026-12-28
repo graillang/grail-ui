@@ -500,6 +500,24 @@ int gui_wl_open_url(gui_wl *w, const char *url)
     return ok;
 }
 
+int gui_wl_play_media(gui_wl *w, const char *path)
+{
+    JNIEnv *env;
+    int ok = -1;
+    if (!w || !path || path[0] != '/') return -1;
+    env = env_of(w);
+    if ((*env)->PushLocalFrame(env, 4) != 0) return -1;
+    jobject activity = app_of(w)->activity->clazz;
+    jmethodID play = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity), "playMedia", "(Ljava/lang/String;)Z");
+    if (play) {
+        jstring file = (*env)->NewStringUTF(env, path);
+        if (file && (*env)->CallBooleanMethod(env, activity, play, file)) ok = 0;
+    }
+    if (threw(env)) ok = -1;
+    (*env)->PopLocalFrame(env, NULL);
+    return ok;
+}
+
 /* stderr goes to a file: a failing process is gone before a pipe to the system log would be read.
  * The next start logs what the last one left. */
 static void keep_stderr(const char *dir)
