@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Major mobile & desktop UI performance speedups (`text/src/ui_type.grl`, `gpu/grail_ui_vk.c`, `gpu/shaders/liquid_glass.frag`, `gpu/grail_graphics_crossplatform.patch`, `phone/grail_phone.{h,c}`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`)**:
+  - Added `ui_type::Shaper` to cache parsed HarfBuzz `hb_face_t` handles, styled `hb_font_t` instances, reusable `hb_buffer_t`, and reusable `hb_raster_draw_t` across shaping/raster calls (~16× faster `measure_width`, ~1.9× faster rasterization, bit-for-bit identical output).
+  - Double-buffered Vulkan frame command buffers and mapped prim/glass storage rings (`GUI_FRAMES = 2`) with timeline-fence waits (`gr_fence_wait`) right before swapchain acquire instead of `gr_queue_wait_idle` at `gui_vk_begin_frame`, letting CPU layout/shaping overlap GPU execution.
+  - Added dirty row-band atlas sub-rect tracking in `grail_ui_vk.c` and patched `gr_vk_abi_texture_write` in `grail_graphics_crossplatform.patch` to use a persistent mapped staging buffer, reusable command buffer/fence, and sub-rect `vkCmdCopyBufferToImage` (eliminating per-upload 4 MiB `vkAllocateMemory` + `vkQueueWaitIdle` stalls on mobile/cross-platform builds).
+  - Added a `glass_count == 0` fast path bypassing `scene_tex` + `blit_swap`, scissored the 3 Kawase blur passes to padded active glass panel bands, and replaced the 5-tap prism loop with a single tap in the flat interior of `liquid_glass.frag` (`spread <= 0.15 px`).
+  - Replaced Android's per-pump `follow_insets()` JNI reflection storm with an API 30+ `OnApplyWindowInsetsListener` native push callback, throttled mobile fling cadence from 500 Hz (2 ms) to 120 Hz (8 ms), and made `gui_wl_peek_event()` non-blocking (removing the 8 ms spin loop).
 - Android and iOS can play validated, app-private movie and audio files with system playback controls after an explicit user action. Backgrounding pauses playback.
 - Android system Back gestures and buttons reach the native event loop on Android 13 and later, after the keyboard has had a chance to dismiss.
 - Phone scroll events distinguish cancelled drags from finger lifts on Android and iOS. A cancelled drag still sends the normal stop flag.

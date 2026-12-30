@@ -165,14 +165,20 @@ void main() {
     float bg_a = soft.a;
     if (frost < 0.999) {
         float spread = 0.5 * squeeze + 0.4 * g.look.x * abs(s);
-        vec3 sum = vec3(0.0), wa = vec3(0.0);
-        for (int i = 0; i < 5; ++i) {
-            vec4 c = tex_at(pc.scene_tex, src + n2d * (spread * (float(i) - 2.0) * 0.5));
-            sum += c.rgb * PRISM[i];
-            wa += c.a * PRISM[i];
+        if (spread > 0.15) {
+            vec3 sum = vec3(0.0), wa = vec3(0.0);
+            for (int i = 0; i < 5; ++i) {
+                vec4 c = tex_at(pc.scene_tex, src + n2d * (spread * (float(i) - 2.0) * 0.5));
+                sum += c.rgb * PRISM[i];
+                wa += c.a * PRISM[i];
+            }
+            col = mix(sum / max(wa, vec3(1e-4)), body, frost);
+            bg_a = mix(wa.g, soft.a, frost);
+        } else {
+            vec4 c = tex_at(pc.scene_tex, src);
+            col = mix(unpremul_lin(c), body, frost);
+            bg_a = mix(c.a, soft.a, frost);
         }
-        col = mix(sum / max(wa, vec3(1e-4)), body, frost);
-        bg_a = mix(wa.g, soft.a, frost);
     }
 
     // Absorption only: smoked transmission plus density that rises with the light underneath

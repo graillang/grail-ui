@@ -26,6 +26,7 @@
 #define GUI_ATLAS_RESERVE 2u
 #define GUI_ATLAS_W     4096u
 #define GUI_ATLAS_H     256u
+#define GUI_FRAMES      2u
 
 typedef struct gpu_prim {
     float rect[4];
@@ -65,6 +66,8 @@ typedef struct atlas_page {
     uint32_t gen;
     uint64_t used_frame;
     int dirty;
+    uint32_t dirty_y0;
+    uint32_t dirty_y1;
 } atlas_page;
 
 struct gui_vk {
@@ -73,7 +76,9 @@ struct gui_vk {
     gr_handle queue;
     gr_handle swapchain;
     gr_handle cmd_pool;
-    gr_handle cmd;
+    gr_handle cmd[GUI_FRAMES];
+    gr_handle frame_fence;
+    uint32_t frame_slot;
     gr_format swap_format;
     uint32_t width, height;
     int headless;
@@ -96,18 +101,20 @@ struct gui_vk {
     gr_handle pipe_blit_swap;
     gr_handle pipe_glass_swap;
 
-    /* Persistent mapped storage buffers (base prims, overlay prims, glass panels) */
-    gr_handle base_buf, over_buf, glass_buf;
-    gpu_prim *base_ptr;
-    gpu_prim *over_ptr;
-    gpu_glass *glass_ptr;
-    uint32_t base_slot, over_slot, glass_slot;
+    /* Double-buffered persistent mapped storage buffers so CPU frame prep overlaps GPU execution */
+    gr_handle base_buf[GUI_FRAMES], over_buf[GUI_FRAMES], glass_buf[GUI_FRAMES];
+    gpu_prim *base_ptr[GUI_FRAMES];
+    gpu_prim *over_ptr[GUI_FRAMES];
+    gpu_glass *glass_ptr[GUI_FRAMES];
+    uint32_t base_slot[GUI_FRAMES], over_slot[GUI_FRAMES], glass_slot[GUI_FRAMES];
 
     uint32_t base_count, over_count, glass_count;
     float clear[4];
+    float clear_srgb[4];
     gr_damage_rect damage[GUI_MAX_DAMAGE];
     uint32_t damage_count;
     uint64_t last_submit;
+    uint64_t waited_submit;
     uint64_t frame_id;
 
     tex_slot textures[GUI_MAX_TEX];
@@ -344,12 +351,16 @@ static int init_common(gui_vk *r)
     if (gr_cmd_pool_create(r->device, &cpd, &r->cmd_pool) != GR_OK)
         return -1;
 
-    memset(&cai, 0, sizeof(cai));
-    cai.head.size = sizeof(cai);
-    cai.pool = r->cmd_pool;
-    cai.name = s_str("ui_cmd");
-    if (gr_cmd_alloc(&cai, &r->cmd) != GR_OK)
-        return -1;
+    for (uint32_t f = 0; f < GUI_FRAMES; ++f) {
+        memset(&cai, 0, sizeof(cai));
+        cai.head.size = sizeof(cai);
+        cai.pool = r->cmd_pool;
+        cai.name = s_str(f == 0 ? "ui_cmd_0" : "ui_cmd_1");
+        if (gr_cmd_alloc(&cai, &r->cmd[f]) != GR_OK)
+            return -1;
+    }
+    if (gr_fence_create(r->device, 0, &r->frame_fence) != GR_OK)
+        r->frame_fence = GR_NULL_HANDLE;
 
     /* Create shaders */
     sh_full_vs  = create_shader_blob(r->device, k_fullscreen_vs_spv, sizeof(k_fullscreen_vs_spv), k_fullscreen_vs_refl, sizeof(k_fullscreen_vs_refl), "fullscreen_vs");
@@ -376,36 +387,38 @@ static int init_common(gui_vk *r)
     if (gr_pipeline_commit(r->device, &commit_s) != GR_OK)
         return -1;
 
-    /* Persistent upload storage buffers */
+    /* Double-buffered persistent upload storage buffers */
     memset(&bd, 0, sizeof(bd));
     bd.head.size = sizeof(bd);
     bd.usage = GR_BUFFER_USAGE_STORAGE;
     bd.memory = GR_MEMORY_UPLOAD;
 
-    bd.size = (uint64_t)GUI_MAX_PRIMS * sizeof(gpu_prim);
-    bd.name = s_str("ui_base_prims");
-    if (gr_buffer_create(r->device, &bd, &r->base_buf) != GR_OK ||
-        gr_buffer_map(r->base_buf, (void **)&r->base_ptr) != GR_OK)
-        return -1;
-    r->base_slot = gr_buffer_bindless_index(r->base_buf);
+    for (uint32_t f = 0; f < GUI_FRAMES; ++f) {
+        bd.size = (uint64_t)GUI_MAX_PRIMS * sizeof(gpu_prim);
+        bd.name = s_str(f == 0 ? "ui_base_prims_0" : "ui_base_prims_1");
+        if (gr_buffer_create(r->device, &bd, &r->base_buf[f]) != GR_OK ||
+            gr_buffer_map(r->base_buf[f], (void **)&r->base_ptr[f]) != GR_OK)
+            return -1;
+        r->base_slot[f] = gr_buffer_bindless_index(r->base_buf[f]);
 
-    bd.name = s_str("ui_over_prims");
-    if (gr_buffer_create(r->device, &bd, &r->over_buf) != GR_OK ||
-        gr_buffer_map(r->over_buf, (void **)&r->over_ptr) != GR_OK)
-        return -1;
-    r->over_slot = gr_buffer_bindless_index(r->over_buf);
+        bd.name = s_str(f == 0 ? "ui_over_prims_0" : "ui_over_prims_1");
+        if (gr_buffer_create(r->device, &bd, &r->over_buf[f]) != GR_OK ||
+            gr_buffer_map(r->over_buf[f], (void **)&r->over_ptr[f]) != GR_OK)
+            return -1;
+        r->over_slot[f] = gr_buffer_bindless_index(r->over_buf[f]);
 
-    bd.size = (uint64_t)GUI_MAX_GLASS * sizeof(gpu_glass);
-    bd.name = s_str("ui_glass_panels");
-    if (gr_buffer_create(r->device, &bd, &r->glass_buf) != GR_OK ||
-        gr_buffer_map(r->glass_buf, (void **)&r->glass_ptr) != GR_OK)
-        return -1;
-    r->glass_slot = gr_buffer_bindless_index(r->glass_buf);
+        bd.size = (uint64_t)GUI_MAX_GLASS * sizeof(gpu_glass);
+        bd.name = s_str(f == 0 ? "ui_glass_panels_0" : "ui_glass_panels_1");
+        if (gr_buffer_create(r->device, &bd, &r->glass_buf[f]) != GR_OK ||
+            gr_buffer_map(r->glass_buf[f], (void **)&r->glass_ptr[f]) != GR_OK)
+            return -1;
+        r->glass_slot[f] = gr_buffer_bindless_index(r->glass_buf[f]);
 
-    if (r->base_slot == GR_BINDLESS_INDEX_NONE ||
-        r->over_slot == GR_BINDLESS_INDEX_NONE ||
-        r->glass_slot == GR_BINDLESS_INDEX_NONE)
-        return -1;
+        if (r->base_slot[f] == GR_BINDLESS_INDEX_NONE ||
+            r->over_slot[f] == GR_BINDLESS_INDEX_NONE ||
+            r->glass_slot[f] == GR_BINDLESS_INDEX_NONE)
+            return -1;
+    }
 
     return rebuild_targets(r, r->width, r->height);
 }
@@ -607,12 +620,25 @@ uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t 
     return idx;
 }
 
+static void wait_prior_frame(gui_vk *r)
+{
+    if (r->last_submit > r->waited_submit) {
+        if (r->frame_fence != GR_NULL_HANDLE)
+            gr_fence_wait(r->frame_fence, r->last_submit, UINT64_MAX, NULL);
+        else
+            gr_queue_wait_idle(r->queue);
+        r->waited_submit = r->last_submit;
+        gr_device_collect(r->device);
+    }
+}
+
 int gui_vk_update_texture(gui_vk *r, uint32_t tex_id, uint32_t x, uint32_t y,
                           uint32_t w, uint32_t h, const uint8_t *rgba)
 {
     gr_span_u8 span;
     if (!r || tex_id == 0 || tex_id >= GUI_MAX_TEX || !r->textures[tex_id].live || !rgba)
         return -1;
+    wait_prior_frame(r);
     span.data = rgba;
     span.len = (size_t)w * (size_t)h * 4u;
     return gr_texture_write(r->textures[tex_id].tex, 0, 0, x, y, w, h, span) == GR_OK ? 0 : -1;
@@ -643,6 +669,8 @@ static int atlas_ensure_page(gui_vk *r, uint32_t p)
     ap->pen_y = 1;
     ap->shelf_h = 0;
     ap->dirty = 1;
+    ap->dirty_y0 = 0;
+    ap->dirty_y1 = GUI_ATLAS_H;
     return 1;
 }
 
@@ -656,6 +684,8 @@ static void atlas_reset_page(atlas_page *ap)
     ap->gen += 1;
     if (ap->gen == 0) ap->gen = 1;
     ap->dirty = 1;
+    ap->dirty_y0 = 0;
+    ap->dirty_y1 = GUI_ATLAS_H;
 }
 
 int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gui_vk_atlas_rect *out)
@@ -705,7 +735,18 @@ int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gu
     ap->pen_y = y;
     ap->shelf_h = (h > sh) ? h : sh;
     ap->used_frame = r->frame_id;
-    ap->dirty = 1;
+    {
+        uint32_t by0 = y > 0u ? (y - 1u) : 0u;
+        uint32_t by1 = (y + h + 1u) <= GUI_ATLAS_H ? (y + h + 1u) : GUI_ATLAS_H;
+        if (!ap->dirty) {
+            ap->dirty = 1;
+            ap->dirty_y0 = by0;
+            ap->dirty_y1 = by1;
+        } else {
+            if (by0 < ap->dirty_y0) ap->dirty_y0 = by0;
+            if (by1 > ap->dirty_y1) ap->dirty_y1 = by1;
+        }
+    }
 
     out->tex_id = ap->tex_id;
     out->page = p;
@@ -743,11 +784,10 @@ void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, 
 {
     if (!r) return;
     r->frame_id += 1;
-    /* Wait for prior frame in flight before overwriting mapped upload rings. */
-    if (r->last_submit > 0) {
-        gr_queue_wait_idle(r->queue);
-        gr_device_collect(r->device);
-    }
+    r->frame_slot = (uint32_t)(r->frame_id % GUI_FRAMES);
+    /* No GPU stall here: double-buffered prim/glass rings let CPU layout and
+     * shaping overlap with the prior frame on the GPU. We wait on the prior
+     * timeline value right before swapchain acquire / atlas upload. */
     /* A single cached label can pin a whole page. Retire the next shelves before
      * any draws pin them, so even a frame touching every old page can append
      * changing text. Keep the current shelf and allocate pages only on demand. */
@@ -756,6 +796,8 @@ void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, 
         if (ap->tex_id && ap->pen_x > 1u) {
             atlas_reset_page(ap);
             ap->dirty = 0; /* The first new pack will schedule the upload. */
+            ap->dirty_y0 = 0;
+            ap->dirty_y1 = GUI_ATLAS_H;
         }
     }
     r->base_count = 0;
@@ -766,6 +808,10 @@ void gui_vk_begin_frame(gui_vk *r, float clear_r, float clear_g, float clear_b, 
     r->clear[1] = srgb_ch_to_lin(clear_g) * clear_a;
     r->clear[2] = srgb_ch_to_lin(clear_b) * clear_a;
     r->clear[3] = clear_a;
+    r->clear_srgb[0] = clear_r * clear_a;
+    r->clear_srgb[1] = clear_g * clear_a;
+    r->clear_srgb[2] = clear_b * clear_a;
+    r->clear_srgb[3] = clear_a;
 }
 
 static gpu_prim *alloc_prim(gui_vk *r, int layer)
@@ -773,10 +819,10 @@ static gpu_prim *alloc_prim(gui_vk *r, int layer)
     if (!r) return NULL;
     if (layer == 0) {
         if (r->base_count >= GUI_MAX_PRIMS) return NULL;
-        return &r->base_ptr[r->base_count++];
+        return &r->base_ptr[r->frame_slot][r->base_count++];
     } else {
         if (r->over_count >= GUI_MAX_PRIMS) return NULL;
-        return &r->over_ptr[r->over_count++];
+        return &r->over_ptr[r->frame_slot][r->over_count++];
     }
 }
 
@@ -923,7 +969,7 @@ void gui_vk_push_glass(gui_vk *r, const gui_vk_glass_desc *g)
 {
     gpu_glass *dst;
     if (!r || !g || r->glass_count >= GUI_MAX_GLASS || g->w <= 0.0f || g->h <= 0.0f) return;
-    dst = &r->glass_ptr[r->glass_count++];
+    dst = &r->glass_ptr[r->frame_slot][r->glass_count++];
     dst->rect[0] = r->ox + g->x; dst->rect[1] = r->oy + g->y; dst->rect[2] = g->w; dst->rect[3] = g->h;
     dst->clip[0] = r->ox + g->cx; dst->clip[1] = r->oy + g->cy; dst->clip[2] = g->cw; dst->clip[3] = g->ch;
     rgb_to_f(g->tint_rgb, dst->tint);
@@ -968,17 +1014,96 @@ static void barrier_tex(gr_handle cmd, gr_handle tex, uint32_t src, uint32_t dst
     gr_cmd_barrier(cmd, &b, 1);
 }
 
-static void run_kawase_pass(gui_vk *r, gr_handle pipe, gr_handle dst_tex, gr_handle dst_view,
+typedef struct blur_rect {
+    float x0, y0, x1, y1;
+} blur_rect;
+
+static uint32_t compute_glass_blur_rects(const gui_vk *r, blur_rect out[4])
+{
+    const gpu_glass *panels = r->glass_ptr[r->frame_slot];
+    uint32_t count = 0;
+    float fw = (float)r->width;
+    float fh = (float)r->height;
+    for (uint32_t i = 0; i < r->glass_count; ++i) {
+        const gpu_glass *g = &panels[i];
+        float pad = g->optics[2] * 2.0f + g->optics[3] + 28.0f;
+        if (pad < 48.0f) pad = 48.0f;
+        float x0 = g->rect[0] - pad;
+        float y0 = g->rect[1] - pad;
+        float x1 = g->rect[0] + g->rect[2] + pad;
+        float y1 = g->rect[1] + g->rect[3] + pad;
+        if (x0 < 0.0f) x0 = 0.0f;
+        if (y0 < 0.0f) y0 = 0.0f;
+        if (x1 > fw) x1 = fw;
+        if (y1 > fh) y1 = fh;
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        int merged = 0;
+        for (uint32_t j = 0; j < count; ++j) {
+            if (x0 <= out[j].x1 + 16.0f && x1 + 16.0f >= out[j].x0 &&
+                y0 <= out[j].y1 + 16.0f && y1 + 16.0f >= out[j].y0) {
+                if (x0 < out[j].x0) out[j].x0 = x0;
+                if (y0 < out[j].y0) out[j].y0 = y0;
+                if (x1 > out[j].x1) out[j].x1 = x1;
+                if (y1 > out[j].y1) out[j].y1 = y1;
+                merged = 1;
+                break;
+            }
+        }
+        if (!merged) {
+            if (count < 4u) {
+                out[count].x0 = x0; out[count].y0 = y0;
+                out[count].x1 = x1; out[count].y1 = y1;
+                count++;
+            } else {
+                /* Fallback to full screen when >4 disjoint glass regions exist */
+                out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
+                return 1u;
+            }
+        }
+    }
+    /* Collapse any newly overlapping pairs */
+    for (uint32_t a = 0; a < count; ++a) {
+        for (uint32_t b = a + 1; b < count; ) {
+            if (out[a].x0 <= out[b].x1 + 16.0f && out[a].x1 + 16.0f >= out[b].x0 &&
+                out[a].y0 <= out[b].y1 + 16.0f && out[a].y1 + 16.0f >= out[b].y0) {
+                if (out[b].x0 < out[a].x0) out[a].x0 = out[b].x0;
+                if (out[b].y0 < out[a].y0) out[a].y0 = out[b].y0;
+                if (out[b].x1 > out[a].x1) out[a].x1 = out[b].x1;
+                if (out[b].y1 > out[a].y1) out[a].y1 = out[b].y1;
+                out[b] = out[--count];
+            } else {
+                ++b;
+            }
+        }
+    }
+    if (count == 0) {
+        out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
+        return 1u;
+    }
+    float area = 0.0f;
+    for (uint32_t i = 0; i < count; ++i)
+        area += (out[i].x1 - out[i].x0) * (out[i].y1 - out[i].y0);
+    if (area > fw * fh * 0.75f) {
+        out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
+        return 1u;
+    }
+    return count;
+}
+
+static void run_kawase_pass(gui_vk *r, gr_handle cmd, gr_handle pipe, gr_handle dst_tex, gr_handle dst_view,
                             uint32_t dst_w, uint32_t dst_h,
                             uint32_t src_slot, uint32_t src_w, uint32_t src_h, float offset,
-                            uint32_t dst_old_state)
+                            uint32_t dst_old_state, const blur_rect *rects, uint32_t rect_count)
 {
     gr_color_attachment att;
     gr_render_begin rb;
     gr_draw draw;
     struct { float inv_x, inv_y, offset; uint32_t src_tex; } pc;
+    float sx = (float)dst_w / (float)(r->width ? r->width : 1u);
+    float sy = (float)dst_h / (float)(r->height ? r->height : 1u);
 
-    barrier_tex(r->cmd, dst_tex, dst_old_state, GR_STATE_COLOR_ATTACHMENT);
+    barrier_tex(cmd, dst_tex, dst_old_state, GR_STATE_COLOR_ATTACHMENT);
 
     memset(&att, 0, sizeof(att));
     att.view = dst_view;
@@ -990,50 +1115,136 @@ static void run_kawase_pass(gui_vk *r, gr_handle pipe, gr_handle dst_tex, gr_han
     rb.color_count = 1;
     rb.render_w = dst_w;
     rb.render_h = dst_h;
-    gr_cmd_begin_render(r->cmd, &rb);
-    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)dst_w, (float)dst_h, 0.0f, 1.0f);
-    gr_cmd_set_scissor(r->cmd, 0, 0, dst_w, dst_h);
-    gr_cmd_bind_pipeline(r->cmd, pipe);
+    gr_cmd_begin_render(cmd, &rb);
+    gr_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)dst_w, (float)dst_h, 0.0f, 1.0f);
+    gr_cmd_bind_pipeline(cmd, pipe);
 
     pc.inv_x = 1.0f / (float)(src_w ? src_w : 1u);
     pc.inv_y = 1.0f / (float)(src_h ? src_h : 1u);
     pc.offset = offset;
     pc.src_tex = src_slot;
-    gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+    gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
 
     memset(&draw, 0, sizeof(draw));
     draw.head.size = sizeof(draw);
     draw.vertex_count = 3;
     draw.instance_count = 1;
-    gr_cmd_draw(r->cmd, &draw);
-    gr_cmd_end_render(r->cmd);
+    for (uint32_t i = 0; i < rect_count; ++i) {
+        int32_t x0 = (int32_t)floorf(rects[i].x0 * sx) - 2;
+        int32_t y0 = (int32_t)floorf(rects[i].y0 * sy) - 2;
+        int32_t x1 = (int32_t)ceilf(rects[i].x1 * sx) + 2;
+        int32_t y1 = (int32_t)ceilf(rects[i].y1 * sy) + 2;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > (int32_t)dst_w) x1 = (int32_t)dst_w;
+        if (y1 > (int32_t)dst_h) y1 = (int32_t)dst_h;
+        if (x1 <= x0 || y1 <= y0) continue;
+        gr_cmd_set_scissor(cmd, x0, y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0));
+        gr_cmd_draw(cmd, &draw);
+    }
+    gr_cmd_end_render(cmd);
 
-    barrier_tex(r->cmd, dst_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
+    barrier_tex(cmd, dst_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 }
 
 static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_res, uint32_t final_dst_state)
 {
+    uint32_t slot = r->frame_slot;
+    gr_handle cmd = r->cmd[slot];
     for (uint32_t p = 0; p < GUI_ATLAS_PAGES; ++p) {
         atlas_page *ap = &r->atlas[p];
         if (ap->dirty && ap->tex_id != 0 && ap->cpu != NULL &&
             ap->tex_id < GUI_MAX_TEX && r->textures[ap->tex_id].live) {
-            gr_span_u8 sp = { ap->cpu, (size_t)GUI_ATLAS_W * (size_t)GUI_ATLAS_H * 4u };
-            gr_texture_write(r->textures[ap->tex_id].tex, 0, 0, 0, 0, GUI_ATLAS_W, GUI_ATLAS_H, sp);
+            uint32_t y0 = ap->dirty_y0 < GUI_ATLAS_H ? ap->dirty_y0 : 0u;
+            uint32_t y1 = (ap->dirty_y1 > y0 && ap->dirty_y1 <= GUI_ATLAS_H) ? ap->dirty_y1 : GUI_ATLAS_H;
+            uint32_t rh = y1 - y0;
+            gr_span_u8 sub = { ap->cpu + (size_t)y0 * (size_t)GUI_ATLAS_W * 4u,
+                               (size_t)GUI_ATLAS_W * (size_t)rh * 4u };
+            if (gr_texture_write(r->textures[ap->tex_id].tex, 0, 0, 0, y0, GUI_ATLAS_W, rh, sub) == GR_ERROR_UNSUPPORTED) {
+                gr_span_u8 full = { ap->cpu, (size_t)GUI_ATLAS_W * (size_t)GUI_ATLAS_H * 4u };
+                gr_texture_write(r->textures[ap->tex_id].tex, 0, 0, 0, 0, GUI_ATLAS_W, GUI_ATLAS_H, full);
+            }
             ap->dirty = 0;
+            ap->dirty_y0 = GUI_ATLAS_H;
+            ap->dirty_y1 = 0;
         }
     }
     gr_color_attachment att;
     gr_render_begin rb;
     gr_draw draw;
     gr_submit sub;
+
+    if (gr_cmd_reset(cmd) != GR_OK || gr_cmd_begin(cmd) != GR_OK)
+        return -1;
+
+    if (r->glass_count == 0) {
+        /* Fast path: no Liquid Glass panels this frame -> render base + overlay
+         * directly into final_view, skipping the RGBA16F scene_tex + blit pass. */
+        barrier_tex(cmd, final_res, GR_STATE_UNDEFINED, GR_STATE_COLOR_ATTACHMENT);
+        memset(&att, 0, sizeof(att));
+        att.view = final_view;
+        att.load_op = GR_LOAD_CLEAR;
+        att.store_op = GR_STORE_STORE;
+        memcpy(att.clear, r->clear_srgb, sizeof(r->clear_srgb));
+        memset(&rb, 0, sizeof(rb));
+        rb.head.size = sizeof(rb);
+        rb.colors = &att;
+        rb.color_count = 1;
+        rb.render_w = r->width;
+        rb.render_h = r->height;
+        gr_cmd_begin_render(cmd, &rb);
+        gr_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
+        gr_cmd_set_scissor(cmd, 0, 0, r->width, r->height);
+        if (r->base_count > 0) {
+            struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
+            gr_cmd_bind_pipeline(cmd, r->pipe_quad_swap);
+            pc.vx = (float)r->width;
+            pc.vy = (float)r->height;
+            pc.buf_idx = r->base_slot[slot];
+            pc.base_inst = 0;
+            pc.encode_srgb = 1u;
+            gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+            memset(&draw, 0, sizeof(draw));
+            draw.head.size = sizeof(draw);
+            draw.vertex_count = 6;
+            draw.instance_count = r->base_count;
+            gr_cmd_draw(cmd, &draw);
+        }
+        if (r->over_count > 0) {
+            struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
+            gr_cmd_bind_pipeline(cmd, r->pipe_quad_swap);
+            pc.vx = (float)r->width;
+            pc.vy = (float)r->height;
+            pc.buf_idx = r->over_slot[slot];
+            pc.base_inst = 0;
+            pc.encode_srgb = 1u;
+            gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+            memset(&draw, 0, sizeof(draw));
+            draw.head.size = sizeof(draw);
+            draw.vertex_count = 6;
+            draw.instance_count = r->over_count;
+            gr_cmd_draw(cmd, &draw);
+        }
+        gr_cmd_end_render(cmd);
+        barrier_tex(cmd, final_res, GR_STATE_COLOR_ATTACHMENT, final_dst_state);
+        if (gr_cmd_end(cmd) != GR_OK)
+            return -1;
+
+        memset(&sub, 0, sizeof(sub));
+        sub.head.size = sizeof(sub);
+        sub.queue = r->queue;
+        sub.cmds = &cmd;
+        sub.cmd_count = 1;
+        if (gr_submit_commands(&sub, &r->last_submit) != GR_OK)
+            return -1;
+        return 0;
+    }
+
     uint32_t scene_old = r->targets_initialized ? GR_STATE_SHADER_READ : GR_STATE_UNDEFINED;
     uint32_t blur_old = r->targets_initialized ? GR_STATE_SHADER_READ : GR_STATE_UNDEFINED;
 
-    if (gr_cmd_reset(r->cmd) != GR_OK || gr_cmd_begin(r->cmd) != GR_OK)
-        return -1;
-
     /* Pass 1: Render base scene (background + base rects + transcript + bottom mode glow) into scene_tex */
-    barrier_tex(r->cmd, r->scene_tex, scene_old, GR_STATE_COLOR_ATTACHMENT);
+    barrier_tex(cmd, r->scene_tex, scene_old, GR_STATE_COLOR_ATTACHMENT);
     memset(&att, 0, sizeof(att));
     att.view = r->scene_view;
     att.load_op = GR_LOAD_CLEAR;
@@ -1045,45 +1256,45 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     rb.color_count = 1;
     rb.render_w = r->width;
     rb.render_h = r->height;
-    gr_cmd_begin_render(r->cmd, &rb);
-    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
-    gr_cmd_set_scissor(r->cmd, 0, 0, r->width, r->height);
+    gr_cmd_begin_render(cmd, &rb);
+    gr_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
+    gr_cmd_set_scissor(cmd, 0, 0, r->width, r->height);
     if (r->base_count > 0) {
         struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
-        gr_cmd_bind_pipeline(r->cmd, r->pipe_quad_scene);
+        gr_cmd_bind_pipeline(cmd, r->pipe_quad_scene);
         pc.vx = (float)r->width;
         pc.vy = (float)r->height;
-        pc.buf_idx = r->base_slot;
+        pc.buf_idx = r->base_slot[slot];
         pc.base_inst = 0;
         pc.encode_srgb = 0u; /* linear HDR scene */
-        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
         memset(&draw, 0, sizeof(draw));
         draw.head.size = sizeof(draw);
         draw.vertex_count = 6;
         draw.instance_count = r->base_count;
-        gr_cmd_draw(r->cmd, &draw);
+        gr_cmd_draw(cmd, &draw);
     }
-    gr_cmd_end_render(r->cmd);
-    barrier_tex(r->cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
+    gr_cmd_end_render(cmd);
+    barrier_tex(cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 
-    /* Pass 2: glass frost. Two downs and one up with tighter offsets (~4.0 px sigma) for cleaner, uniform frost. */
-    if (r->glass_count > 0) {
-        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->scene_slot, r->width, r->height, 0.90f, blur_old);
-        run_kawase_pass(r, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.05f, blur_old);
-        run_kawase_pass(r, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 0.85f, GR_STATE_SHADER_READ);
+    /* Pass 2: glass frost, scissored to padded active glass panel bands to cut mobile TBDR fill-rate. */
+    {
+        blur_rect rects[4];
+        uint32_t rc = compute_glass_blur_rects(r, rects);
+        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
+                        r->scene_slot, r->width, r->height, 0.90f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
+                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.05f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 0.85f, GR_STATE_SHADER_READ, rects, rc);
         r->targets_initialized = 1;
-    } else if (!r->targets_initialized) {
-        /* Transition scene_tex only; blur stays UNDEFINED until first glass frame. */
     }
 
     /* Pass 3: Final composition onto swapchain (or headless out):
      *   a) blit base scene_tex
      *   b) Liquid Glass panels (refracting scene_tex + blur_tex[0])
      *   c) overlay rects + foreground crisp text */
-    barrier_tex(r->cmd, final_res, GR_STATE_UNDEFINED, GR_STATE_COLOR_ATTACHMENT);
+    barrier_tex(cmd, final_res, GR_STATE_UNDEFINED, GR_STATE_COLOR_ATTACHMENT);
     memset(&att, 0, sizeof(att));
     att.view = final_view;
     att.load_op = GR_LOAD_DONT_CARE;
@@ -1094,68 +1305,68 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     rb.color_count = 1;
     rb.render_w = r->width;
     rb.render_h = r->height;
-    gr_cmd_begin_render(r->cmd, &rb);
-    gr_cmd_set_viewport(r->cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
-    gr_cmd_set_scissor(r->cmd, 0, 0, r->width, r->height);
+    gr_cmd_begin_render(cmd, &rb);
+    gr_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)r->width, (float)r->height, 0.0f, 1.0f);
+    gr_cmd_set_scissor(cmd, 0, 0, r->width, r->height);
 
     /* 3a: blit base scene */
     {
         uint32_t pc[4] = { r->scene_slot, 0, 0, 0 };
-        gr_cmd_bind_pipeline(r->cmd, r->pipe_blit_swap);
-        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)pc, sizeof(pc) });
+        gr_cmd_bind_pipeline(cmd, r->pipe_blit_swap);
+        gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)pc, sizeof(pc) });
         memset(&draw, 0, sizeof(draw));
         draw.head.size = sizeof(draw);
         draw.vertex_count = 3;
         draw.instance_count = 1;
-        gr_cmd_draw(r->cmd, &draw);
+        gr_cmd_draw(cmd, &draw);
     }
 
     /* 3b: Liquid Glass panels */
-    if (r->glass_count > 0) {
+    {
         struct { float vx, vy; uint32_t buf_idx, base_inst, scene_tex, blur_tex, panel_count, p0; } pc;
-        gr_cmd_bind_pipeline(r->cmd, r->pipe_glass_swap);
+        gr_cmd_bind_pipeline(cmd, r->pipe_glass_swap);
         pc.vx = (float)r->width;
         pc.vy = (float)r->height;
-        pc.buf_idx = r->glass_slot;
+        pc.buf_idx = r->glass_slot[slot];
         pc.base_inst = 0;
         pc.scene_tex = r->scene_slot;
         pc.blur_tex = r->blur_slot[0];
         pc.panel_count = r->glass_count;
         pc.p0 = 0;
-        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
         memset(&draw, 0, sizeof(draw));
         draw.head.size = sizeof(draw);
         draw.vertex_count = 6;
         draw.instance_count = r->glass_count;
-        gr_cmd_draw(r->cmd, &draw);
+        gr_cmd_draw(cmd, &draw);
     }
 
     /* 3c: overlay rects + crisp text on top of glass */
     if (r->over_count > 0) {
         struct { float vx, vy; uint32_t buf_idx, base_inst, encode_srgb; } pc;
-        gr_cmd_bind_pipeline(r->cmd, r->pipe_quad_swap);
+        gr_cmd_bind_pipeline(cmd, r->pipe_quad_swap);
         pc.vx = (float)r->width;
         pc.vy = (float)r->height;
-        pc.buf_idx = r->over_slot;
+        pc.buf_idx = r->over_slot[slot];
         pc.base_inst = 0;
         pc.encode_srgb = 1u; /* sRGB swapchain target */
-        gr_cmd_push_constants(r->cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
+        gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
         memset(&draw, 0, sizeof(draw));
         draw.head.size = sizeof(draw);
         draw.vertex_count = 6;
         draw.instance_count = r->over_count;
-        gr_cmd_draw(r->cmd, &draw);
+        gr_cmd_draw(cmd, &draw);
     }
 
-    gr_cmd_end_render(r->cmd);
-    barrier_tex(r->cmd, final_res, GR_STATE_COLOR_ATTACHMENT, final_dst_state);
-    if (gr_cmd_end(r->cmd) != GR_OK)
+    gr_cmd_end_render(cmd);
+    barrier_tex(cmd, final_res, GR_STATE_COLOR_ATTACHMENT, final_dst_state);
+    if (gr_cmd_end(cmd) != GR_OK)
         return -1;
 
     memset(&sub, 0, sizeof(sub));
     sub.head.size = sizeof(sub);
     sub.queue = r->queue;
-    sub.cmds = &r->cmd;
+    sub.cmds = &cmd;
     sub.cmd_count = 1;
     if (gr_submit_commands(&sub, &r->last_submit) != GR_OK)
         return -1;
@@ -1170,6 +1381,7 @@ int gui_vk_end_frame(gui_vk *r)
     gr_result st;
 
     if (!r || r->headless || !r->swapchain) return -1;
+    wait_prior_frame(r);
     st = gr_swapchain_acquire(r->swapchain, 1000000000ull, &img_idx, &swap_view, &needs_recreate);
     if (st == GR_ERROR_NOT_READY || needs_recreate)
         return 1;
@@ -1191,9 +1403,10 @@ int gui_vk_end_frame_readback(gui_vk *r, uint8_t *out_rgba)
 {
     gr_mut_span_u8 out;
     if (!r || !r->headless || !out_rgba) return -1;
+    wait_prior_frame(r);
     if (record_and_submit(r, r->out_view, r->out_tex, GR_STATE_SHADER_READ) != 0)
         return -1;
-    gr_queue_wait_idle(r->queue);
+    wait_prior_frame(r);
     out.data = out_rgba;
     out.len = (size_t)r->width * (size_t)r->height * 4u;
     return gr_texture_read(r->out_tex, 0, 0, 0, 0, r->width, r->height, GR_STATE_SHADER_READ, out) == GR_OK ? 0 : -1;

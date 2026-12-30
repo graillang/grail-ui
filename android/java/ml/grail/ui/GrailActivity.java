@@ -128,6 +128,8 @@ public class GrailActivity extends NativeActivity {
 
     private static native void pushToken(String token);
 
+    private static native void insets(float left, float top, float right, float bottom);
+
     public static void reportPushToken(String token) {
         if (token != null && !token.isEmpty()) pushToken(token);
     }
@@ -274,6 +276,20 @@ public class GrailActivity extends NativeActivity {
             removeBackCallback = () -> dispatcher.unregisterOnBackInvokedCallback(back);
         }
         applyDarkSystemBars();
+        if (Build.VERSION.SDK_INT >= 30) {
+            View decor = getWindow().getDecorView();
+            if (decor != null) {
+                decor.setOnApplyWindowInsetsListener((v, wi) -> {
+                    int mask = android.view.WindowInsets.Type.systemBars()
+                            | android.view.WindowInsets.Type.displayCutout()
+                            | android.view.WindowInsets.Type.ime();
+                    android.graphics.Insets box = wi.getInsets(mask);
+                    insets((float) box.left, (float) box.top, (float) box.right, (float) box.bottom);
+                    return v.onApplyWindowInsets(wi);
+                });
+                decor.requestApplyInsets();
+            }
+        }
         ensureNotificationChannel();
         field = new Field(this);
         field.setFocusable(false); // or the system brings the keyboard up with the window

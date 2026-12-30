@@ -283,10 +283,14 @@ void gui_wl_stop_scroll(gui_wl *w) { w->fling_s = 0.0f; }
 /* A released drag goes on along its system's own curve. */
 static void fling(gui_wl *w)
 {
+    uint64_t now;
     float t, at;
     if (w->pressed || w->fling_s <= 0.0f) return;
-    t = (float)(gui_wl_ticks_ns() - w->fling_ns) / 1e9f;
+    now = gui_wl_ticks_ns();
+    if (w->fling_step_ns != 0 && now >= w->fling_step_ns && (now - w->fling_step_ns) < 7000000ull) return;
+    t = (float)(now - w->fling_ns) / 1e9f;
     if (t < 0.002f) return;
+    w->fling_step_ns = now;
 #if defined(__APPLE__)
     at = 1.0f - expf(-(t < w->fling_s ? t : w->fling_s) / 0.4995f);
 #else
@@ -296,6 +300,7 @@ static void fling(gui_wl *w)
     w->fling_done = at;
     if (t >= w->fling_s) {
         w->fling_s = 0.0f;
+        w->fling_step_ns = 0;
         scroll(w, 0.0f, 0.0f, PHONE_END);
     }
 }
@@ -322,13 +327,10 @@ void phone_edit(gui_wl *w, int backspaces, const char *utf8)
     }
 }
 
-/* A system can send a key only once the last was taken and drop those it cannot deliver in time,
- * so give the next one a moment to arrive before the caller spends a frame. */
 int gui_wl_peek_event(gui_wl *w, gui_wl_event *out)
 {
-    uint64_t now = gui_wl_ticks_ns(), end = now + 8000000ull;
-    if (now - w->taken_ns < 50000000ull)
-        for (; !take(w, out, 0) && now < end; now = gui_wl_ticks_ns()) phone_pump(w, 2);
+    if (take(w, out, 0)) return 1;
+    phone_pump(w, 0);
     return take(w, out, 0);
 }
 
@@ -359,7 +361,7 @@ int gui_wl_wait_event(gui_wl *w, gui_wl_event *out, int timeout_ms)
         now = gui_wl_ticks_ns();
         if (timeout_ms >= 0 && now >= end) return 0;
         left = timeout_ms < 0 ? -1 : (int)((end - now + 999999ull) / 1000000ull);
-        if (w->fling_s > 0.0f && !w->pressed && (left < 0 || left > 2)) left = 2;
+        if (w->fling_s > 0.0f && !w->pressed && (left < 0 || left > 8)) left = 8;
         if (w->pressed && !w->scrolling && !w->selecting && !w->caught) {
             uint64_t elapsed = now >= w->down_ns ? (now - w->down_ns) : 0ull;
             int wait_lp = elapsed >= PHONE_LONG_PRESS_NS

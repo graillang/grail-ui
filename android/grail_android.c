@@ -147,6 +147,8 @@ static void smooth(ANativeWindow *surface)
     if (rate) rate(surface, 120.0f, 0);
 }
 
+static void read_insets(gui_wl *w, float out[4]);
+
 static void on_command(struct android_app *app, int32_t command)
 {
     gui_wl *w = app->userData;
@@ -161,6 +163,11 @@ static void on_command(struct android_app *app, int32_t command)
         /* As smooth as the screen goes; nothing is drawn while nothing moves. */
         if (w->surface && command == APP_CMD_INIT_WINDOW)
             smooth(w->surface);
+        if (w->surface) {
+            float now[4];
+            read_insets(w, now);
+            memcpy(w->inset, now, sizeof(now));
+        }
         phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
         break;
     case APP_CMD_TERM_WINDOW: /* the surface is gone once this returns: see gui_wl_surface */
@@ -212,14 +219,31 @@ static void read_insets(gui_wl *w, float out[4])
 }
 
 /* The UI's window is what the system leaves free, so the keyboard shrinks it like any resize. */
-static void follow_insets(gui_wl *w)
+static pthread_mutex_t g_inset_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void apply_pending_insets(gui_wl *w)
 {
     float now[4];
-    if (!w->surface) return;
-    read_insets(w, now);
+    if (!__atomic_exchange_n(&w->insets_dirty, 0, __ATOMIC_ACQ_REL)) return;
+    pthread_mutex_lock(&g_inset_mu);
+    memcpy(now, w->pending_inset, sizeof(now));
+    pthread_mutex_unlock(&g_inset_mu);
     if (memcmp(now, w->inset, sizeof(now)) == 0) return;
     memcpy(w->inset, now, sizeof(now));
     phone_event(w, GUI_WL_RESIZE, 0, 0, 0.0f, 0.0f, NULL);
+}
+
+JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_insets(JNIEnv *env, jclass c, jfloat l, jfloat t, jfloat r, jfloat b)
+{
+    (void)env; (void)c;
+    pthread_mutex_lock(&g_inset_mu);
+    phone_window.pending_inset[0] = l;
+    phone_window.pending_inset[1] = t;
+    phone_window.pending_inset[2] = r;
+    phone_window.pending_inset[3] = b;
+    pthread_mutex_unlock(&g_inset_mu);
+    __atomic_store_n(&phone_window.insets_dirty, 1, __ATOMIC_RELEASE);
+    phone_wake(&phone_window);
 }
 
 void phone_pump(gui_wl *w, int timeout_ms)
@@ -235,7 +259,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
         w->closed = 1;
         phone_event(w, GUI_WL_CLOSE, 0, 0, 0.0f, 0.0f, NULL);
     }
-    follow_insets(w);
+    apply_pending_insets(w);
 }
 
 /* What the keyboard's field did (GrailActivity), on the Java thread. */

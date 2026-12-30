@@ -23,6 +23,8 @@ struct gui_wl {
     void *surface;              /* the native window or layer; NULL without one */
     float scale;
     float inset[4];             /* left, top, right, bottom the system covers, in pixels */
+    float pending_inset[4];     /* pushed asynchronously by OS inset listener */
+    int insets_dirty;
     uint32_t generation;        /* counts surfaces */
     int focused, closed, resumed, net_changed, text_input;
     uint64_t bg_ms;
@@ -37,6 +39,7 @@ struct gui_wl {
     uint32_t samples;
     float fling_s, fling_x, fling_y, fling_done; /* how long, how far, the part travelled */
     uint64_t fling_ns;
+    uint64_t fling_step_ns;
     float apart;                /* a pinch's fingers; 0 without one */
     /* The queue. */
     gui_wl_event queue[PHONE_QUEUE];

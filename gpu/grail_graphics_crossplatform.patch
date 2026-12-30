@@ -1,5 +1,6 @@
---- a/include/grail/grail_bindless.h
-+++ b/include/grail/grail_bindless.h
+diff -ruN gfx-stage-a/include/grail/grail_bindless.h gfx-stage-b/include/grail/grail_bindless.h
+--- a/include/grail/grail_bindless.h	2026-12-30 05:56:09.225046396 +0000
++++ b/include/grail/grail_bindless.h	2026-12-30 05:56:09.229223532 +0000
 @@ -49,6 +49,9 @@
  #ifndef GRAIL_BINDLESS_H
  #define GRAIL_BINDLESS_H
@@ -30,8 +31,9 @@
      GR_BINDLESS_CAP_ACCELERATION_STRUCTURES = 1024,
  
      GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
---- a/include/grail/grail_rhi.h
-+++ b/include/grail/grail_rhi.h
+diff -ruN gfx-stage-a/include/grail/grail_rhi.h gfx-stage-b/include/grail/grail_rhi.h
+--- a/include/grail/grail_rhi.h	2026-12-30 05:56:09.225102752 +0000
++++ b/include/grail/grail_rhi.h	2026-12-30 05:56:09.229276740 +0000
 @@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -56,8 +58,9 @@
  } gr_native_surface_kind;
  
  typedef struct gr_native_swapchain_desc {
---- a/src/grail_null.c
-+++ b/src/grail_null.c
+diff -ruN gfx-stage-a/src/grail_null.c gfx-stage-b/src/grail_null.c
+--- a/src/grail_null.c	2026-12-30 05:56:09.225634152 +0000
++++ b/src/grail_null.c	2026-12-30 05:56:09.229376186 +0000
 @@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -73,8 +76,9 @@
          return GR_ERROR_INVALID_ARGUMENT;
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
---- a/src/grail_vk_common.c
-+++ b/src/grail_vk_common.c
+diff -ruN gfx-stage-a/src/grail_vk_common.c gfx-stage-b/src/grail_vk_common.c
+--- a/src/grail_vk_common.c	2026-12-30 05:56:09.225879624 +0000
++++ b/src/grail_vk_common.c	2026-12-30 05:56:09.229456777 +0000
 @@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
@@ -209,8 +213,9 @@
  }
  
  void gr_vk_loader_close(gr_vk_loader *loader)
---- a/src/grail_vk_common.h
-+++ b/src/grail_vk_common.h
+diff -ruN gfx-stage-a/src/grail_vk_common.h gfx-stage-b/src/grail_vk_common.h
+--- a/src/grail_vk_common.h	2026-12-30 05:56:09.225780809 +0000
++++ b/src/grail_vk_common.h	2026-12-30 05:56:09.229471829 +0000
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -224,10 +229,25 @@
  #  if __has_include(<vulkan/vulkan.h>)
  #    define GRAIL_HAVE_VULKAN 1
  #    include <vulkan/vulkan.h>
---- a/src/grail_vulkan.c
-+++ b/src/grail_vulkan.c
-@@ -168,7 +168,7 @@
+diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
+--- a/src/grail_vulkan.c	2026-12-30 05:56:09.225984260 +0000
++++ b/src/grail_vulkan.c	2026-12-30 05:56:09.242607744 +0000
+@@ -166,9 +166,21 @@
+     PFN_vkCreateComputePipelines create_compute_pipelines;
+     PFN_vkCmdDispatch cmd_dispatch;
      int has_incremental_present;
++    /* Persistent mapped staging buffer + reusable command/fence for fast sub-rect texture uploads. */
++    VkBuffer upload_buf;
++    VkDeviceMemory upload_mem;
++    void *upload_mapped;
++    uint64_t upload_cap;
++    VkCommandPool upload_pool;
++    VkCommandBuffer upload_cmd;
++    VkFence upload_fence;
++    PFN_vkCreateFence create_fence;
++    PFN_vkDestroyFence destroy_fence;
++    PFN_vkWaitForFences wait_for_fences;
++    PFN_vkResetFences reset_fences;
  } gr_vk_dev;
  
 -/* Wayland surface creation ABI without requiring <wayland-client.h>. */
@@ -235,7 +255,7 @@
  typedef struct gr_vk_wayland_surface_create_info {
      VkStructureType sType;
      const void *pNext;
-@@ -179,6 +179,34 @@
+@@ -179,6 +191,34 @@
  typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_wayland_surface)(
      VkInstance, const gr_vk_wayland_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
  
@@ -270,7 +290,15 @@
  typedef struct gr_vk_buffer {
      gr_vk_dev *device;
      VkBuffer buffer;
-@@ -648,8 +676,11 @@
+@@ -197,6 +237,7 @@
+     gr_format gr_format;
+     uint32_t width, height;
+     uint32_t usage;
++    int uploaded;
+ } gr_vk_tex;
+ 
+ typedef struct gr_vk_viewobj {
+@@ -648,8 +689,11 @@
          gr_sampler_desc fixed;
          VkSamplerReductionModeCreateInfo reduce;
          gr_fixed_sampler(i, &fixed);
@@ -283,7 +311,7 @@
          if (dev->create_sampler(dev->device, &sampler_info, NULL, &dev->samplers[i]) != VK_SUCCESS)
              return GR_ERROR_BACKEND;
      }
-@@ -821,6 +852,15 @@
+@@ -821,6 +865,15 @@
          } else if (desc->flags & GR_DEVICE_SURFACE_WAYLAND) {
              extensions[extension_count++] = "VK_KHR_surface";
              extensions[extension_count++] = "VK_KHR_wayland_surface";
@@ -299,7 +327,7 @@
          }
          if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
                                    extension_count, &dev->instance, &api) != GR_OK) {
-@@ -904,10 +944,22 @@
+@@ -904,10 +957,22 @@
      dev->physical = devices[chosen];
      get_properties(dev->physical, &properties);
      dev->required_missing = gr_vk_evaluate_required(&dev->loader, dev->instance, dev->physical, &properties);
@@ -323,7 +351,7 @@
          dev->destroy_instance(dev->instance, NULL);
          gr_vk_loader_close(&dev->loader);
          free(dev);
-@@ -980,16 +1032,16 @@
+@@ -980,16 +1045,16 @@
      enable_features.features.samplerAnisotropy = features.features.samplerAnisotropy;
      enable_features.features.shaderInt16 = features.features.shaderInt16;
      enable_features.features.shaderInt64 = features.features.shaderInt64;
@@ -346,7 +374,7 @@
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
      /* The MIN/MAX_REDUCE fixed samplers (HZB builds) need min/max filtering. */
-@@ -1029,7 +1081,9 @@
+@@ -1029,7 +1094,9 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
@@ -357,7 +385,24 @@
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -3146,7 +3200,8 @@
+@@ -1552,6 +1619,16 @@
+         }
+         if (dev->device_wait_idle)
+             dev->device_wait_idle(dev->device);
++        if (dev->upload_mapped && dev->unmap_memory)
++            dev->unmap_memory(dev->device, dev->upload_mem);
++        if (dev->upload_buf && dev->destroy_buffer)
++            dev->destroy_buffer(dev->device, dev->upload_buf, NULL);
++        if (dev->upload_mem && dev->free_memory)
++            dev->free_memory(dev->device, dev->upload_mem, NULL);
++        if (dev->upload_pool && dev->destroy_command_pool)
++            dev->destroy_command_pool(dev->device, dev->upload_pool, NULL);
++        if (dev->upload_fence && dev->destroy_fence)
++            dev->destroy_fence(dev->device, dev->upload_fence, NULL);
+         if (dev->frame_mapped && dev->unmap_memory)
+             dev->unmap_memory(dev->device, dev->frame_memory);
+         if (dev->frame_buffer && dev->destroy_buffer)
+@@ -3146,7 +3223,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -367,7 +412,7 @@
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,9 +3243,12 @@
+@@ -3188,9 +3266,12 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -382,7 +427,7 @@
      {
          VkCompositeAlphaFlagBitsKHR ca = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
          if (swap->alpha_mode == GR_ALPHA_PREMULTIPLIED) {
-@@ -3345,27 +3403,25 @@
+@@ -3345,27 +3426,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -420,7 +465,7 @@
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3434,66 @@
+@@ -3378,11 +3457,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -492,7 +537,7 @@
          free(swap);
          return GR_ERROR_BACKEND;
      }
-@@ -3571,6 +3682,15 @@
+@@ -3571,6 +3705,15 @@
  
      (void)wait_value;
      result = queue->device->queue_present(queue->queue, &info);
@@ -508,3 +553,247 @@
      if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
          return GR_ERROR_NOT_READY;
      if (result != VK_SUCCESS)
+@@ -4005,109 +4148,168 @@
+     return GR_OK;
+ }
+ 
+-/* Uploads pixel data through a staging buffer. */
+-typedef struct upload_state {
+-    gr_vk_tex *texture;
+-    VkBuffer staging;
+-    uint32_t width, height;
+-} upload_state;
++/* Uploads pixel data (full or sub-rect) through a persistent mapped staging buffer and
++ * reusable command buffer + fence, avoiding per-upload vkAllocateMemory / vkQueueWaitIdle. */
++static gr_result vk_ensure_upload(gr_vk_dev *dev, uint64_t need_bytes)
++{
++    if (!dev->create_fence) {
++        dev->create_fence = GR_VK_DEVICE_LOAD(dev, vkCreateFence);
++        dev->destroy_fence = GR_VK_DEVICE_LOAD(dev, vkDestroyFence);
++        dev->wait_for_fences = GR_VK_DEVICE_LOAD(dev, vkWaitForFences);
++        dev->reset_fences = GR_VK_DEVICE_LOAD(dev, vkResetFences);
++    }
++    if (!dev->upload_pool) {
++        VkCommandPoolCreateInfo pool_info;
++        VkCommandBufferAllocateInfo alloc;
++        memset(&pool_info, 0, sizeof(pool_info));
++        pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
++        pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
++        pool_info.queueFamilyIndex = dev->graphics_family;
++        if (dev->create_command_pool(dev->device, &pool_info, NULL, &dev->upload_pool) != VK_SUCCESS)
++            return GR_ERROR_BACKEND;
++        memset(&alloc, 0, sizeof(alloc));
++        alloc.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
++        alloc.commandPool = dev->upload_pool;
++        alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++        alloc.commandBufferCount = 1;
++        if (dev->allocate_command_buffers(dev->device, &alloc, &dev->upload_cmd) != VK_SUCCESS) {
++            dev->destroy_command_pool(dev->device, dev->upload_pool, NULL);
++            dev->upload_pool = VK_NULL_HANDLE;
++            return GR_ERROR_BACKEND;
++        }
++    }
++    if (!dev->upload_fence && dev->create_fence) {
++        VkFenceCreateInfo fi;
++        memset(&fi, 0, sizeof(fi));
++        fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
++        if (dev->create_fence(dev->device, &fi, NULL, &dev->upload_fence) != VK_SUCCESS)
++            return GR_ERROR_BACKEND;
++    }
++    if (dev->upload_cap < need_bytes) {
++        uint64_t cap = need_bytes < (4ull * 1024ull * 1024ull) ? (4ull * 1024ull * 1024ull) : need_bytes;
++        VkBufferCreateInfo info;
++        VkMemoryRequirements requirements;
++        VkMemoryAllocateInfo allocate;
++        VkBuffer buf = VK_NULL_HANDLE;
++        VkDeviceMemory mem = VK_NULL_HANDLE;
++        void *mapped = NULL;
++        memset(&info, 0, sizeof(info));
++        info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
++        info.size = cap;
++        info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
++        if (dev->create_buffer(dev->device, &info, NULL, &buf) != VK_SUCCESS)
++            return GR_ERROR_BACKEND;
++        dev->get_buffer_requirements(dev->device, buf, &requirements);
++        memset(&allocate, 0, sizeof(allocate));
++        allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
++        allocate.allocationSize = requirements.size;
++        allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits,
++                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
++        if (dev->allocate_memory(dev->device, &allocate, NULL, &mem) != VK_SUCCESS ||
++            dev->bind_buffer_memory(dev->device, buf, mem, 0) != VK_SUCCESS ||
++            dev->map_memory(dev->device, mem, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
++            if (mem) dev->free_memory(dev->device, mem, NULL);
++            dev->destroy_buffer(dev->device, buf, NULL);
++            return GR_ERROR_BACKEND;
++        }
++        if (dev->upload_mapped) dev->unmap_memory(dev->device, dev->upload_mem);
++        if (dev->upload_buf) dev->destroy_buffer(dev->device, dev->upload_buf, NULL);
++        if (dev->upload_mem) dev->free_memory(dev->device, dev->upload_mem, NULL);
++        dev->upload_buf = buf;
++        dev->upload_mem = mem;
++        dev->upload_mapped = mapped;
++        dev->upload_cap = cap;
++    }
++    return GR_OK;
++}
+ 
+-static void vk_record_upload(VkCommandBuffer cb, void *user)
++gr_result gr_vk_abi_texture_write(gr_handle texture_handle, uint32_t mip, uint32_t layer,
++                                  uint32_t x, uint32_t y, uint32_t width, uint32_t height,
++                                  gr_span_u8 rows)
+ {
+-    upload_state *state = (upload_state *)user;
++    gr_vk_tex *texture = (gr_vk_tex *)gr_object_lookup(gr_objects(), texture_handle,
++                                                       GR_HANDLE_TEXTURE, NULL);
++    gr_vk_dev *dev;
++    VkCommandBufferBeginInfo begin;
+     VkImageMemoryBarrier barrier;
+     VkBufferImageCopy region;
+-    gr_vk_dev *dev = state->texture->device;
++    VkSubmitInfo submit;
++    uint64_t bytes;
++    int full_replace;
++
++    if (!texture || !rows.data || width == 0 || height == 0)
++        return GR_ERROR_INVALID_ARGUMENT;
++    if (mip != 0 || layer != 0)
++        return GR_ERROR_UNSUPPORTED;
++    if (x > texture->width || y > texture->height ||
++        width > texture->width - x || height > texture->height - y)
++        return GR_ERROR_INVALID_ARGUMENT;
++    bytes = (uint64_t)width * (uint64_t)height * 4ull;
++    if (rows.len < (size_t)bytes)
++        return GR_ERROR_INVALID_ARGUMENT;
++    dev = texture->device;
++    if (vk_ensure_upload(dev, bytes) != GR_OK)
++        return GR_ERROR_BACKEND;
+ 
++    memcpy(dev->upload_mapped, rows.data, (size_t)bytes);
++
++    dev->reset_command_buffer(dev->upload_cmd, 0);
++    memset(&begin, 0, sizeof(begin));
++    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
++    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
++    dev->begin_command_buffer(dev->upload_cmd, &begin);
++
++    full_replace = (x == 0 && y == 0 && width == texture->width && height == texture->height);
+     memset(&barrier, 0, sizeof(barrier));
+     barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+-    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    barrier.oldLayout = (!full_replace && texture->uploaded)
++        ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+     barrier.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+-    barrier.srcAccessMask = 0;
++    barrier.srcAccessMask = (!full_replace && texture->uploaded) ? VK_ACCESS_SHADER_READ_BIT : 0;
+     barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+-    barrier.image = state->texture->image;
++    barrier.image = texture->image;
+     barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+     barrier.subresourceRange.levelCount = 1;
+     barrier.subresourceRange.layerCount = 1;
+-    dev->cmd_pipeline_barrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++    dev->cmd_pipeline_barrier(dev->upload_cmd,
++                              (!full_replace && texture->uploaded)
++                                  ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                               VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 1, &barrier);
+ 
+     memset(&region, 0, sizeof(region));
+     region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+     region.imageSubresource.layerCount = 1;
+-    region.imageExtent.width = state->width;
+-    region.imageExtent.height = state->height;
++    region.imageOffset.x = (int32_t)x;
++    region.imageOffset.y = (int32_t)y;
++    region.imageExtent.width = width;
++    region.imageExtent.height = height;
+     region.imageExtent.depth = 1;
+-    dev->cmd_copy_buffer_to_image(cb, state->staging, state->texture->image,
++    dev->cmd_copy_buffer_to_image(dev->upload_cmd, dev->upload_buf, texture->image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+ 
+-    /* Leave it readable: the sample happens after this submission completes. */
+     barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+     barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+     barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+     barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+-    dev->cmd_pipeline_barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
++    dev->cmd_pipeline_barrier(dev->upload_cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                               VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1,
+                               &barrier);
+-}
+-
+-gr_result gr_vk_abi_texture_write(gr_handle texture_handle, uint32_t mip, uint32_t layer,
+-                                  uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+-                                  gr_span_u8 rows)
+-{
+-    gr_vk_tex *texture = (gr_vk_tex *)gr_object_lookup(gr_objects(), texture_handle,
+-                                                       GR_HANDLE_TEXTURE, NULL);
+-    gr_vk_dev *dev;
+-    VkBufferCreateInfo info;
+-    VkMemoryRequirements requirements;
+-    VkMemoryAllocateInfo allocate;
+-    VkBuffer staging = VK_NULL_HANDLE;
+-    VkDeviceMemory memory = VK_NULL_HANDLE;
+-    upload_state state;
+-    void *mapped = NULL;
+-    uint64_t bytes;
+-
+-    if (!texture || !rows.data)
+-        return GR_ERROR_INVALID_ARGUMENT;
+-    if (mip != 0 || layer != 0 || x != 0 || y != 0 || width != texture->width ||
+-        height != texture->height)
+-        return GR_ERROR_UNSUPPORTED;
+-    bytes = (uint64_t)width * (uint64_t)height * 4ull;
+-    if (rows.len < (size_t)bytes)
+-        return GR_ERROR_INVALID_ARGUMENT;
+-    dev = texture->device;
+ 
+-    memset(&info, 0, sizeof(info));
+-    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+-    info.size = bytes;
+-    info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+-    if (dev->create_buffer(dev->device, &info, NULL, &staging) != VK_SUCCESS)
+-        return GR_ERROR_BACKEND;
+-    dev->get_buffer_requirements(dev->device, staging, &requirements);
+-    memset(&allocate, 0, sizeof(allocate));
+-    allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+-    allocate.allocationSize = requirements.size;
+-    allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits,
+-                                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+-                                                       VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+-    if (dev->allocate_memory(dev->device, &allocate, NULL, &memory) != VK_SUCCESS ||
+-        dev->bind_buffer_memory(dev->device, staging, memory, 0) != VK_SUCCESS ||
+-        dev->map_memory(dev->device, memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
+-        if (memory) dev->free_memory(dev->device, memory, NULL);
+-        dev->destroy_buffer(dev->device, staging, NULL);
+-        return GR_ERROR_BACKEND;
++    dev->end_command_buffer(dev->upload_cmd);
++    memset(&submit, 0, sizeof(submit));
++    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++    submit.commandBufferCount = 1;
++    submit.pCommandBuffers = &dev->upload_cmd;
++    if (dev->upload_fence && dev->reset_fences && dev->wait_for_fences) {
++        dev->reset_fences(dev->device, 1, &dev->upload_fence);
++        dev->queue_submit(dev->graphics_queue, 1, &submit, dev->upload_fence);
++        dev->wait_for_fences(dev->device, 1, &dev->upload_fence, VK_TRUE, UINT64_MAX);
++    } else {
++        dev->queue_submit(dev->graphics_queue, 1, &submit, VK_NULL_HANDLE);
++        dev->queue_wait_idle(dev->graphics_queue);
+     }
+-    memcpy(mapped, rows.data, (size_t)bytes);
+-    dev->unmap_memory(dev->device, memory);
+-
+-    state.texture = texture;
+-    state.staging = staging;
+-    state.width = width;
+-    state.height = height;
+-    vk_oneshot(dev, vk_record_upload, &state);
+-
+-    dev->free_memory(dev->device, memory, NULL);
+-    dev->destroy_buffer(dev->device, staging, NULL);
++    texture->uploaded = 1;
+     return GR_OK;
+ }
+ 

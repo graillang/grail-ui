@@ -107,6 +107,7 @@ pub fn stem_darkening(px: f64, weight: f64) -> (f64, f64) {
     (sx, sx * (2.0 / 3.0))
 }
 extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
+extern "C" lib "harfbuzz" fn hb_buffer_clear_contents(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
     buf: CPtr,
@@ -134,6 +135,7 @@ extern "C" lib "harfbuzz" fn hb_buffer_get_glyph_infos(buf: CPtr, count: CPtr) -
 extern "C" lib "harfbuzz" fn hb_buffer_get_glyph_positions(buf: CPtr, count: CPtr) -> CPtr;
 
 extern "C" lib "harfbuzz-raster" fn hb_raster_draw_create_or_fail() -> CPtr;
+extern "C" lib "harfbuzz-raster" fn hb_raster_draw_reset(draw: CPtr);
 extern "C" lib "harfbuzz-raster" fn hb_raster_draw_destroy(draw: CPtr);
 extern "C" lib "harfbuzz-raster" fn hb_raster_draw_set_transform(
     draw: CPtr,
@@ -1184,5 +1186,471 @@ unsafe fn paint(f: CPtr, run: &Shaped, outline: &Run, rgb: u32) -> Run? {
                 glyphs: run.infos.len(),
             }
         )
+    }
+}
+
+
+// ============================================================================
+// Cached HarfBuzz Shaper (reuses parsed hb_face_t, styled hb_font_t with warm
+// outline/metrics caches, hb_buffer_t, and hb_raster_draw_t across calls).
+// ============================================================================
+
+struct CachedFace {
+    len: u64,
+    hash: u64,
+    face: CPtr
+}
+
+struct CachedFont {
+    face_idx: u64,
+    px_bits: u64,
+    weight_bits: u64,
+    optical_bits: u64,
+    stem_darkening: bool,
+    font: CPtr
+}
+
+pub struct Shaper {
+    faces: []CachedFace = [],
+    fonts: []CachedFont = [],
+    font_next: u64 = 0,
+    buf: CPtr = CPtr::null(),
+    draw: CPtr = CPtr::null()
+}
+
+fn font_sample_hash(font: &[u8]) -> u64 {
+    n := font.len();
+    mut h: u64 = 14695981039346656037 ^ n;
+    head := n.min(64);
+    for i in head {
+        h = (h ^ font[i].u64()).wrap_mul(1099511628211);
+    }
+    if n > 128 {
+        mid := n / 2 - 32;
+        for i in mid..(mid + 64) {
+            h = (h ^ font[i].u64()).wrap_mul(1099511628211);
+        }
+    }
+    if n > 64 {
+        tail := n - 64;
+        for i in tail..n {
+            h = (h ^ font[i].u64()).wrap_mul(1099511628211);
+        }
+    }
+    h
+}
+
+impl Shaper {
+    pub fn new() -> Shaper {
+        Shaper { .. }
+    }
+
+    pub fn destroy(&mut self) {
+        unsafe {
+            for f in &self.fonts {
+                if !f.font.is_null() { hb_font_destroy(f.font); }
+            }
+            self.fonts.clear();
+            for fc in &self.faces {
+                if !fc.face.is_null() { hb_face_destroy(fc.face); }
+            }
+            self.faces.clear();
+            if !self.buf.is_null() {
+                hb_buffer_destroy(self.buf);
+                self.buf = CPtr::null();
+            }
+            if !self.draw.is_null() {
+                hb_raster_draw_destroy(self.draw);
+                self.draw = CPtr::null();
+            }
+        }
+    }
+
+    unsafe fn face_for(&mut self, font: &[u8]) -> u64? {
+        if font.len() == 0 || font.len() > 67108864 { return None; }
+        h := font_sample_hash(font);
+        n := font.len();
+        for i in self.faces.len() {
+            if self.faces[i].len == n && self.faces[i].hash == h {
+                return Some(i);
+            }
+        }
+        unsafe {
+            // HB_MEMORY_MODE_DUPLICATE (0): HarfBuzz owns a single copy of the font bytes
+            // so cached faces stay valid even if the caller's slice moves or is dropped.
+            blob := hb_blob_create_or_fail(font.cptr(), n.u32(), 0, CPtr::null(), CPtr::null());
+            if blob.is_null() { return None; }
+            defer hb_blob_destroy(blob);
+            face := hb_face_create_or_fail(blob, 0);
+            if face.is_null() { return None; }
+            if hb_face_get_glyph_count(face) == 0 {
+                hb_face_destroy(face);
+                return None;
+            }
+            idx := self.faces.len();
+            self.faces.push(CachedFace { len: n, hash: h, face });
+            Some(idx)
+        }
+    }
+
+    unsafe fn font_for(&mut self, font: &[u8], style: Style) -> CPtr? {
+        if !(style.px >= 1.0 && style.px <= 256.0 && style.weight >= 1.0 && style.weight <= 1000.0) {
+            return None;
+        }
+        if !(style.optical_pt >= 0.0 && style.optical_pt <= 256.0) {
+            return None;
+        }
+        face_idx := unsafe { self.face_for(font) }?;
+        px_bits := style.px.to_bits();
+        weight_bits := style.weight.to_bits();
+        optical_bits := style.optical_pt.to_bits();
+        sd := style.stem_darkening;
+        for i in self.fonts.len() {
+            e := &self.fonts[i];
+            if e.face_idx == face_idx && e.px_bits == px_bits && e.weight_bits == weight_bits &&
+                e.optical_bits == optical_bits && e.stem_darkening == sd {
+                return Some(e.font);
+            }
+        }
+        unsafe {
+            f := hb_font_create(self.faces[face_idx].face);
+            if f.is_null() { return None; }
+            scale := (style.px * 64.0 + 0.5).i32();
+            ppem := (style.px + 0.5).u32();
+            hb_font_set_scale(f, scale, scale);
+            hb_font_set_ppem(f, ppem, ppem);
+            hb_font_set_variation(f, 0x77676874, style.weight.f32()); // wght
+            if style.optical_pt > 0.0 {
+                hb_font_set_variation(f, 0x6f70737a, style.optical_pt.f32()); // opsz
+            }
+            if sd {
+                (sx, sy) := stem_darkening(style.px, style.weight);
+                if sx > 0.0 {
+                    hb_font_set_synthetic_bold(f, (sx / style.px).f32(), (sy / style.px).f32(), 1);
+                }
+            }
+            entry := CachedFont { face_idx, px_bits, weight_bits, optical_bits, stem_darkening: sd, font: f };
+            if self.fonts.len() < 64 {
+                self.fonts.push(entry);
+            } else {
+                slot := self.font_next % self.fonts.len();
+                hb_font_destroy(self.fonts[slot].font);
+                self.fonts[slot] = entry;
+                self.font_next = (slot + 1) % self.fonts.len();
+            }
+            Some(f)
+        }
+    }
+
+    unsafe fn shape_cached(
+        &mut self,
+        f: CPtr,
+        text: &[u8],
+        tabular: bool,
+        limit: u64,
+        direction: i32 = 0.i32(),
+        script: u32 = 0.u32()
+    ) -> Shaped? {
+        if text.len() == 0 || text.len() > limit || !text.is_utf8() {
+            return None;
+        }
+        unsafe {
+            if self.buf.is_null() {
+                self.buf = hb_buffer_create();
+                if self.buf.is_null() { return None; }
+            } else {
+                hb_buffer_clear_contents(self.buf);
+            }
+            buf := self.buf;
+            n := text.len().i32();
+            hb_buffer_add_utf8(buf, text.cptr(), n, 0, n);
+            if direction != 0 {
+                hb_buffer_set_direction(buf, direction);
+                hb_buffer_set_script(buf, script);
+            }
+            hb_buffer_guess_segment_properties(buf);
+            tnum := Feature { tag: 0x746e756d, value: 1, start: 0, end: 0xffffffff };
+            if hb_shape_full(f, buf, tnum, if tabular { 1 } else { 0 }, CPtr::null()) == 0 {
+                return None;
+            }
+            count := hb_buffer_get_length(buf).u64();
+            if count == 0 || count > limit || hb_buffer_allocation_successful(buf) == 0 {
+                return None;
+            }
+            if direction == 5 {
+                hb_buffer_reverse(buf);
+            }
+            positions := hb_buffer_get_glyph_positions(buf, CPtr::null());
+            infos := hb_buffer_get_glyph_infos(buf, CPtr::null());
+            if infos.is_null() || positions.is_null() {
+                return None;
+            }
+            Some(Shaped {
+                infos: infos.to_vec<Info>(count),
+                positions: positions.to_vec<Position>(count),
+            })
+        }
+    }
+
+    unsafe fn substitute_cached(
+        &mut self,
+        base: Shaped, fallback: &[u8], other: &mut CPtr, text: &[u8], style: Style,
+        limit: u64, face: u8, direction: i32, script: u32
+    ) -> Shaped? {
+        if fallback.len() == 0 { return Some(base); }
+        mut missing := false;
+        for info in &base.infos {
+            if info.glyph == 0 { missing = true; break; }
+        }
+        if !missing { return Some(base); }
+        if other.*.is_null() {
+            alt_style := if face == 2 {
+                Style { px: style.px, weight: style.weight, tabular: style.tabular, optical_pt: style.optical_pt, stem_darkening: false }
+            } else { style };
+            Some(font) := unsafe { self.font_for(fallback, alt_style) } else { return Some(base); };
+            other.* = font;
+        }
+        Some(alt) := unsafe { self.shape_cached(other.*, text, style.tabular, limit, direction, script) } else { return Some(base); };
+        if !ascending(&base) || !ascending(&alt) { return Some(base); }
+        mut out := Shaped { infos: [], positions: [], alternate: [] };
+        mut i: u64 = 0;
+        mut j: u64 = 0;
+        while i < base.infos.len() && j < alt.infos.len() {
+            a := i;
+            b := j;
+            mut need := false;
+            mut complete := true;
+            loop {
+                left := if i == base.infos.len() { text.len() } else { base.infos[i].cluster.u64() };
+                right := if j == alt.infos.len() { text.len() } else { alt.infos[j].cluster.u64() };
+                if left == right && left > base.infos[a].cluster.u64() { break; }
+                if left <= right { need = need || base.infos[i].glyph == 0; i += 1; }
+                if right <= left { complete = complete && alt.infos[j].glyph != 0; j += 1; }
+            }
+            if need && complete { add_range(&mut out, &alt, b, j, face); }
+            else { add_range(&mut out, &base, a, i, 0); }
+        }
+        if out.infos.len() > limit { return None; }
+        Some(out)
+    }
+
+    unsafe fn resolve_cached(
+        &mut self, f: CPtr, fallback: &[u8], other: &mut CPtr, text: &[u8], style: Style,
+        limit: u64, direction: i32 = 0.i32(), script: u32 = 0.u32()
+    ) -> Shaped? {
+        base := unsafe { self.shape_cached(f, text, style.tabular, limit, direction, script) }?;
+        unsafe { self.substitute_cached(base, fallback, other, text, style, limit, 1, direction, script) }
+    }
+
+    unsafe fn colored_cached(
+        &mut self, f: CPtr, fallback: &[u8], other: &mut CPtr, emoji: &[u8], color: &mut CPtr,
+        text: &[u8], style: Style, limit: u64
+    ) -> Shaped? {
+        base := unsafe { self.resolve_cached(f, fallback, other, text, style, limit) }?;
+        unsafe { self.substitute_cached(base, emoji, color, text, style, limit, 2, 0, 0) }
+    }
+
+    unsafe fn draw_run_cached(
+        &mut self, font: CPtr, other: CPtr, run: &Shaped, boxes: bool,
+        keep_blank: bool = false, outline_only: bool = false, phase: u64 = 0
+    ) -> Run? {
+        infos := &run.infos;
+        positions := &run.positions;
+        unsafe {
+            if self.draw.is_null() {
+                self.draw = hb_raster_draw_create_or_fail();
+                if self.draw.is_null() { return None; }
+            } else {
+                hb_raster_draw_reset(self.draw);
+            }
+            draw := self.draw;
+            mut pen: i64 = 0;
+            unit: f32 = 0.015625;
+            limit: i64 = 8192 * 64;
+            for i in infos.len() {
+                glyph := infos[i].glyph;
+                x := pen + positions[i].x.i64();
+                y := positions[i].y.i64();
+                pen = pen + positions[i].dx.i64();
+                if (!boxes && glyph == 0) || positions[i].dy != 0 || pen < 0 || pen > limit {
+                    return None;
+                }
+                if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
+                    return None;
+                }
+                if outline_only && run.alternate[i] == 2 { continue; }
+                hb_raster_draw_set_transform(
+                    draw, unit, 0.0, 0.0, unit,
+                    x.f32() * unit + phase.f32() * 0.25,
+                    y.f32() * unit
+                );
+                face := if run.alternate.len() > 0 && run.alternate[i] != 0 { other } else { font };
+                if hb_raster_draw_glyph_or_fail(draw, face, glyph) == 0 {
+                    return None;
+                }
+            }
+            image := hb_raster_draw_render(draw);
+            if image.is_null() { return None; }
+            defer hb_raster_image_destroy(image);
+            mut e: Extents;
+            hb_raster_image_get_extents(image, &mut e);
+            stride := e.stride.u64();
+            h := e.h.u64();
+            w := e.w.u64();
+            if keep_blank && w == 0 && h == 0 {
+                return Some(Run {
+                    rgba: [], w: 0, h: 0, left: 0, top: 0,
+                    advance: pen.f64() / 64.0, glyphs: infos.len(),
+                });
+            }
+            if w == 0 || h == 0 || stride < w || stride > 8192 || h > 1024 || stride * h > 2097152 {
+                return None;
+            }
+            data := hb_raster_image_get_buffer(image);
+            if data.is_null() { return None; }
+            mask := data.to_vec<u8>(stride * h);
+            pixels(mask, e, pen, infos.len())
+        }
+    }
+
+    pub fn measure_width(&mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style) -> f64? {
+        if text.len() == 0 { return Some(0.0); }
+        if text.len() > 4096 || !text.is_utf8() { return None; }
+        unsafe {
+            f := self.font_for(font, style)?;
+            mut other := CPtr::null();
+            run := self.resolve_cached(f, fallback, &mut other, text, style, 4096)?;
+            mut adv: f64 = 0.0;
+            for pos in &run.positions {
+                adv += pos.dx.f64() / 64.0;
+            }
+            Some(adv)
+        }
+    }
+
+    pub fn raster_with_fallback(&mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style, phase: u64 = 0) -> Run? {
+        if phase >= 4 { return None; }
+        unsafe {
+            f := self.font_for(font, style)?;
+            mut other := CPtr::null();
+            run := self.resolve_cached(f, fallback, &mut other, text, style, 1024)?;
+            self.draw_run_cached(f, other, &run, true, false, false, phase)
+        }
+    }
+
+    unsafe fn wrap_cached(
+        &mut self, f: CPtr, emoji: &[u8], color: &mut CPtr, fallback: &[u8], other: &mut CPtr,
+        text: &[u8], style: Style, width: f64, start: u64, end: u64, lines: &mut []Line
+    ) -> bool {
+        if start == end {
+            lines.push(Line { start: start, end: end, advance: 0.0, clusters: []Cluster() });
+            return true;
+        }
+        run := unsafe { self.colored_cached(f, fallback, other, emoji, color, text[start..end], style, 4096) } ?? return false;
+        whole := metrics(&run, start, end) ?? return false;
+        if whole.advance <= width && end - start <= 1024 && run.infos.len() <= 1024 {
+            lines.push(whole);
+            return true;
+        }
+        mut first: u64 = 0;
+        while first < whole.clusters.len() {
+            left := whole.clusters[first].start;
+            mut stop := fit(text, &whole, first, width);
+            while stop > first {
+                right := whole.clusters[stop - 1].end;
+                if right - left > 1024 { return false; }
+                part := unsafe { self.colored_cached(f, fallback, other, emoji, color, text[left..right], style, 4096) } ?? return false;
+                line := metrics(&part, left, right) ?? return false;
+                if part.infos.len() <= 1024 && (line.advance <= width || stop == first + 1) {
+                    lines.push(line);
+                    first = stop;
+                    break;
+                }
+                if stop == first + 1 { return false; }
+                stop = stop - 1;
+            }
+        }
+        true
+    }
+
+    pub fn layout_with_fallback(
+        &mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style, width: f64, emoji: &[u8] = b""
+    ) -> []Line {
+        if text.len() > 4096 || !text.is_utf8() || width != width {
+            return []Line();
+        }
+        unsafe {
+            f := self.font_for(font, style) ?? return []Line();
+            cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
+            mut lines := []Line();
+            mut other := CPtr::null();
+            mut color := CPtr::null();
+            mut start: u64 = 0;
+            while start <= text.len() {
+                mut end := start;
+                while end < text.len() && text[end] != 10 && text[end] != 13 { end = end + 1; }
+                if !self.wrap_cached(f, emoji, &mut color, fallback, &mut other, text, style, width.min(cap), start, end, &mut lines) {
+                    return []Line();
+                }
+                start = end + 1;
+                if start < text.len() && text[end] == 13 && text[start] == 10 { start = start + 1; }
+            }
+            lines
+        }
+    }
+
+    pub fn visual_line(
+        &mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style, runs: &[ui_bidi::Run]
+    ) -> VisualLine? {
+        if !valid_line(text, runs) { return None; }
+        unsafe {
+            f := self.font_for(font, style)?;
+            mut other := CPtr::null();
+            mut glyphs := Shaped { infos: [], positions: [] };
+            mut clusters := []VisualCluster();
+            mut x := 0.0;
+            for span in runs {
+                rtl := (span.level & 1) != 0;
+                parts := scripts(text, span.start, span.end);
+                for i in parts.len() {
+                    item := parts[if rtl { parts.len() - 1 - i } else { i }];
+                    dir: i32 = if rtl { 5 } else { 4 };
+                    shaped := self.resolve_cached(f, fallback, &mut other, text[item.start..item.end], style, 1024, dir, item.script) ?? return None;
+                    n := shaped.infos.len();
+                    if n + glyphs.infos.len() > 1024 { return None; }
+                    for j in n {
+                        k := if rtl { n - 1 - j } else { j };
+                        face := if shaped.alternate.len() == 0 { 0.u8() } else { shaped.alternate[k] };
+                        add_range(&mut glyphs, &shaped, k, k + 1, face);
+                    }
+                    logical := metrics(&shaped, item.start, item.end) ?? return None;
+                    count := logical.clusters.len();
+                    for j in count {
+                        c := logical.clusters[if rtl { count - 1 - j } else { j }];
+                        clusters.push(VisualCluster { start: c.start, end: c.end, x: x, advance: c.advance, rtl });
+                        x += c.advance;
+                    }
+                }
+            }
+            if x > 8192.0 { return None; }
+            image := self.draw_run_cached(f, other, &glyphs, true, true)?;
+            Some(VisualLine { clusters, advance: image.advance, image })
+        }
+    }
+
+    pub fn color_line(&mut self, font: &[u8], emoji: &[u8], text: &[u8], style: Style, rgb: u32, fallback: &[u8] = b"") -> ColorLine? {
+        if text.len() > 1024 || emoji.len() == 0 { return None; }
+        for b in text { if b == 10 || b == 13 { return None; } }
+        unsafe {
+            f := self.font_for(font, style)?;
+            mut other := CPtr::null();
+            mut color := CPtr::null();
+            run := self.colored_cached(f, fallback, &mut other, emoji, &mut color, text, style, 1024)?;
+            if color.is_null() || run.alternate.len() == 0 { return None; }
+            line := metrics(&run, 0, text.len())?;
+            outline := self.draw_run_cached(f, other, &run, false, true, true)?;
+            image := paint(color, &run, &outline, rgb)?;
+            Some(ColorLine { line, image })
+        }
     }
 }
