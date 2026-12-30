@@ -22,7 +22,7 @@ layout(push_constant) uniform Push {
     uint buf_idx;
     uint base_inst;
     uint scene_tex;
-    uint blur_tex;     // ~6 px frost, half resolution
+    uint blur_tex;     // 3-level Dual-Kawase frost, half resolution
     uint panel_count;
     uint _pad0;
 } pc;
@@ -158,7 +158,7 @@ void main() {
     const vec3 PRISM[5] = vec3[](vec3(0.50, 0.05, 0.0), vec3(0.35, 0.25, 0.05), vec3(0.15, 0.40, 0.15),
                                  vec3(0.0, 0.25, 0.35), vec3(0.0, 0.05, 0.45));
     float inner = smoothstep(0.18 * rl, 0.50 * rl, d);  // 0 in the lip, 1 behind foreground text
-    float frost = mix(0.42, 0.88, smoothstep(0.0, 0.65 * rl, d)) * clamp(g.look.z, 0.0, 1.0);
+    float frost = mix(0.05, 1.0, smoothstep(0.16 * rl, 0.62 * rl, d)) * clamp(g.look.z, 0.0, 1.0);
     vec4 soft = tex_at(pc.blur_tex, src);
     vec3 body = unpremul_lin(soft);
     vec3 col = body;

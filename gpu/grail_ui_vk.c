@@ -84,12 +84,12 @@ struct gui_vk {
     int headless;
     char device_name[128];
 
-    /* Offscreen targets: linear HDR scene (RGBA16F) + half/quarter-res glass frost */
+    /* Offscreen targets: linear HDR scene (RGBA16F) + half/quarter/eighth-res glass frost */
     gr_handle scene_tex, scene_view;
     uint32_t scene_slot;
-    gr_handle blur_tex[2], blur_view[2];
-    uint32_t blur_slot[2];
-    uint32_t blur_w[2], blur_h[2];
+    gr_handle blur_tex[3], blur_view[3];
+    uint32_t blur_slot[3];
+    uint32_t blur_w[3], blur_h[3];
     gr_handle out_tex, out_view; /* headless only */
     int targets_initialized;
 
@@ -277,7 +277,7 @@ static void retire_targets(gui_vk *r)
     int i;
     if (r->scene_view) { gr_device_retire(r->device, r->scene_view, after); r->scene_view = 0; }
     if (r->scene_tex)  { gr_device_retire(r->device, r->scene_tex, after);  r->scene_tex = 0; }
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < 3; ++i) {
         if (r->blur_view[i]) { gr_device_retire(r->device, r->blur_view[i], after); r->blur_view[i] = 0; }
         if (r->blur_tex[i])  { gr_device_retire(r->device, r->blur_tex[i], after);  r->blur_tex[i] = 0; }
     }
@@ -307,8 +307,8 @@ static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
     bh = (h + 1u) / 2u;
     if (bw < 1u) bw = 1u;
     if (bh < 1u) bh = 1u;
-    for (i = 0; i < 2; ++i) {
-        static const char *names[2] = { "blur_half", "blur_quarter" };
+    for (i = 0; i < 3; ++i) {
+        static const char *names[3] = { "blur_half", "blur_quarter", "blur_eighth" };
         if (bw < 1u) bw = 1u;
         if (bh < 1u) bh = 1u;
         r->blur_w[i] = bw;
@@ -1028,8 +1028,8 @@ static uint32_t compute_glass_blur_rects(const gui_vk *r, blur_rect out[4])
     float fh = (float)r->height;
     for (uint32_t i = 0; i < r->glass_count; ++i) {
         const gpu_glass *g = &panels[i];
-        float pad = g->optics[2] * 2.0f + g->optics[3] + 28.0f;
-        if (pad < 48.0f) pad = 48.0f;
+        float pad = g->optics[2] * 2.0f + g->optics[3] + 56.0f;
+        if (pad < 72.0f) pad = 72.0f;
         float x0 = g->rect[0] - pad;
         float y0 = g->rect[1] - pad;
         float x1 = g->rect[0] + g->rect[2] + pad;
@@ -1132,10 +1132,10 @@ static void run_kawase_pass(gui_vk *r, gr_handle cmd, gr_handle pipe, gr_handle 
     draw.vertex_count = 3;
     draw.instance_count = 1;
     for (uint32_t i = 0; i < rect_count; ++i) {
-        int32_t x0 = (int32_t)floorf(rects[i].x0 * sx) - 2;
-        int32_t y0 = (int32_t)floorf(rects[i].y0 * sy) - 2;
-        int32_t x1 = (int32_t)ceilf(rects[i].x1 * sx) + 2;
-        int32_t y1 = (int32_t)ceilf(rects[i].y1 * sy) + 2;
+        int32_t x0 = (int32_t)floorf(rects[i].x0 * sx) - 4;
+        int32_t y0 = (int32_t)floorf(rects[i].y0 * sy) - 4;
+        int32_t x1 = (int32_t)ceilf(rects[i].x1 * sx) + 4;
+        int32_t y1 = (int32_t)ceilf(rects[i].y1 * sy) + 4;
         if (x0 < 0) x0 = 0;
         if (y0 < 0) y0 = 0;
         if (x1 > (int32_t)dst_w) x1 = (int32_t)dst_w;
@@ -1284,11 +1284,15 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
         blur_rect rects[4];
         uint32_t rc = compute_glass_blur_rects(r, rects);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->scene_slot, r->width, r->height, 0.90f, blur_old, rects, rc);
+                        r->scene_slot, r->width, r->height, 1.00f, blur_old, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.05f, blur_old, rects, rc);
+                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.25f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.45f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.25f, GR_STATE_SHADER_READ, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 0.85f, GR_STATE_SHADER_READ, rects, rc);
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.15f, GR_STATE_SHADER_READ, rects, rc);
         r->targets_initialized = 1;
     }
 
