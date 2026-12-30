@@ -390,8 +390,14 @@ gui_wl *gui_wl_open(const char *title, const char *app_id, uint32_t width, uint3
 gui_wl *gui_wl_active(void) { return &phone_window; }
 void *gui_wl_surface(const gui_wl *w) { return w->surface; }
 uint64_t gui_wl_drm_device(const gui_wl *w) { (void)w; return 0; }
-uint32_t gui_wl_logical_width(const gui_wl *w) { return (uint32_t)(((float)gui_wl_pixel_width(w) - w->inset[0] - w->inset[2]) / w->scale); }
-uint32_t gui_wl_logical_height(const gui_wl *w) { return (uint32_t)(((float)gui_wl_pixel_height(w) - w->inset[1] - w->inset[3]) / w->scale); }
+uint32_t gui_wl_logical_width(const gui_wl *w) {
+    float avail = ((float)gui_wl_pixel_width(w) - w->inset[0] - w->inset[2]) / (w->scale > 0.0f ? w->scale : 1.0f);
+    return avail >= 1.0f ? (uint32_t)avail : 1u;
+}
+uint32_t gui_wl_logical_height(const gui_wl *w) {
+    float avail = ((float)gui_wl_pixel_height(w) - w->inset[1] - w->inset[3]) / (w->scale > 0.0f ? w->scale : 1.0f);
+    return avail >= 1.0f ? (uint32_t)avail : 1u;
+}
 float gui_wl_origin_x(const gui_wl *w) { return w->inset[0]; }
 float gui_wl_origin_y(const gui_wl *w) { return w->inset[1]; }
 float gui_wl_below(const gui_wl *w) { return w->inset[3]; }
@@ -423,6 +429,14 @@ void gui_wl_set_cursor(gui_wl *w, gui_wl_cursor shape) { (void)w; (void)shape; }
 /* Not offered: a paste is text. */
 int gui_wl_clipboard_has_image(const gui_wl *w) { (void)w; return 0; }
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out, size_t cap, int *jpeg) { (void)w; (void)out; (void)cap; (void)jpeg; return 0; }
+int gui_wl_clipboard_set_image(gui_wl *w, const uint8_t *img, size_t img_len,
+                               const char *utf8, size_t utf8_len)
+{
+    (void)img; (void)img_len;
+    if (utf8 && utf8_len > 0)
+        return gui_wl_clipboard_set(w, utf8, utf8_len);
+    return -1;
+}
 
 /* The system's file/photo picker (newline-separated paths). `picked` is 0 while open, 1 if cancelled, or length + 1. */
 static char picked_path[16384];

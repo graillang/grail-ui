@@ -93,6 +93,8 @@ size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap);
 int gui_wl_clipboard_has_image(const gui_wl *w);
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *out_is_jpeg);
 int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len);
+int gui_wl_clipboard_set_image(gui_wl *w, const uint8_t *img, size_t img_len,
+                               const char *utf8, size_t utf8_len);
 
 /* Sleep efficiently (0% CPU via poll) until an event arrives or timeout_ms elapses.
  * Returns 1 if an event was popped into *out, 0 on timeout, -1 on Wayland disconnect. */

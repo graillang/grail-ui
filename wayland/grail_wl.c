@@ -122,6 +122,9 @@ struct gui_wl {
     struct wl_data_source *clip_source;
     char *clip_owned;
     size_t clip_owned_len;
+    uint8_t *clip_img_owned;
+    size_t clip_img_owned_len;
+    char clip_img_mime[32];
 
     /* Ring queue of events */
     gui_wl_event evq[EV_CAP];
@@ -942,21 +945,30 @@ static const struct wl_data_device_listener ddev_listener = {
 };
 
 static void dsrc_target(void *d, struct wl_data_source *s, const char *m) { (void)d; (void)s; (void)m; }
+static void write_all_fd(int fd, const void *buf, size_t len)
+{
+    const uint8_t *p = (const uint8_t *)buf;
+    size_t off = 0;
+    while (off < len) {
+        ssize_t wr = write(fd, p + off, len - off);
+        if (wr > 0) {
+            off += (size_t)wr;
+        } else if (wr < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+}
+
 static void dsrc_send(void *data, struct wl_data_source *s, const char *mime, int32_t fd)
 {
     gui_wl *w = (gui_wl *)data;
-    (void)s; (void)mime;
-    if (w->clip_owned && w->clip_owned_len > 0) {
-        size_t off = 0;
-        while (off < w->clip_owned_len) {
-            ssize_t wr = write(fd, w->clip_owned + off, w->clip_owned_len - off);
-            if (wr > 0) {
-                off += (size_t)wr;
-            } else if (wr < 0 && errno == EINTR) {
-                continue;
-            } else {
-                break;
-            }
+    if (w->clip_source == s) {
+        if (mime && strncmp(mime, "image/", 6) == 0 && w->clip_img_owned && w->clip_img_owned_len > 0) {
+            write_all_fd(fd, w->clip_img_owned, w->clip_img_owned_len);
+        } else if (w->clip_owned && w->clip_owned_len > 0) {
+            write_all_fd(fd, w->clip_owned, w->clip_owned_len);
         }
     }
     close(fd);
@@ -1121,6 +1133,7 @@ void gui_wl_close(gui_wl *w)
     if (w->dlg_pid > 0) { waitpid(w->dlg_pid, NULL, WNOHANG); w->dlg_pid = 0; }
     if (w->clip_source) wl_data_source_destroy(w->clip_source);
     free(w->clip_owned);
+    free(w->clip_img_owned);
     if (w->sel_offer) wl_data_offer_destroy(w->sel_offer);
     if (w->dnd_offer) wl_data_offer_destroy(w->dnd_offer);
     if (w->text_input) zwp_text_input_v3_destroy(w->text_input);
@@ -1295,10 +1308,24 @@ static size_t read_offer_pipe_bin(gui_wl *w, struct wl_data_offer *offer, const 
     return got;
 }
 
+static const char *detect_image_mime(const uint8_t *img, size_t len)
+{
+    if (len >= 8 && img[0] == 0x89 && img[1] == 'P' && img[2] == 'N' && img[3] == 'G')
+        return "image/png";
+    if (len >= 3 && img[0] == 0xff && img[1] == 0xd8 && img[2] == 0xff)
+        return "image/jpeg";
+    if (len >= 12 && memcmp(img, "RIFF", 4) == 0 && memcmp(img + 8, "WEBP", 4) == 0)
+        return "image/webp";
+    if (len >= 6 && memcmp(img, "GIF8", 4) == 0)
+        return "image/gif";
+    return "image/png";
+}
+
 size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap)
 {
     if (!w || !out_buf || cap < 2) return 0;
-    if (w->clip_source && w->clip_owned && w->clip_owned_len > 0) {
+    if (w->clip_source) {
+        if (!w->clip_owned || w->clip_owned_len == 0) return 0;
         size_t n = w->clip_owned_len;
         if (n >= cap) n = cap - 1;
         memcpy(out_buf, w->clip_owned, n);
@@ -1312,14 +1339,25 @@ size_t gui_wl_clipboard_get(gui_wl *w, char *out_buf, size_t cap)
 
 int gui_wl_clipboard_has_image(const gui_wl *w)
 {
-    if (!w || !w->sel_offer) return 0;
+    if (!w) return 0;
+    if (w->clip_source)
+        return (w->clip_img_owned && w->clip_img_owned_len > 0) ? 1 : 0;
+    if (!w->sel_offer) return 0;
     return (w->sel_has_png || w->sel_has_jpeg || w->sel_has_webp) ? 1 : 0;
 }
 
 size_t gui_wl_clipboard_get_image(gui_wl *w, uint8_t *out_buf, size_t cap, int *out_is_jpeg)
 {
     if (out_is_jpeg) *out_is_jpeg = 0;
-    if (!w || !w->sel_offer || !out_buf || cap < 32) return 0;
+    if (!w || !out_buf || cap < 32) return 0;
+    if (w->clip_source) {
+        if (!w->clip_img_owned || w->clip_img_owned_len == 0 || w->clip_img_owned_len > cap)
+            return 0;
+        memcpy(out_buf, w->clip_img_owned, w->clip_img_owned_len);
+        if (out_is_jpeg) *out_is_jpeg = (strcmp(w->clip_img_mime, "image/jpeg") == 0) ? 1 : 0;
+        return w->clip_img_owned_len;
+    }
+    if (!w->sel_offer) return 0;
     if (w->sel_has_png) {
         size_t n = read_offer_pipe_bin(w, w->sel_offer, "image/png", out_buf, cap);
         if (n >= 33) {
@@ -1354,6 +1392,10 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
     memcpy(w->clip_owned, utf8, len);
     w->clip_owned[len] = '\0';
     w->clip_owned_len = len;
+    free(w->clip_img_owned);
+    w->clip_img_owned = NULL;
+    w->clip_img_owned_len = 0;
+    w->clip_img_mime[0] = '\0';
 
     src = wl_data_device_manager_create_data_source(w->data_mgr);
     if (!src) return -1;
@@ -1361,6 +1403,51 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
     wl_data_source_offer(src, "text/plain;charset=utf-8");
     wl_data_source_offer(src, "text/plain");
     wl_data_source_offer(src, "UTF8_STRING");
+    wl_data_device_set_selection(w->data_dev, src, w->last_serial);
+    w->clip_source = src;
+    wl_display_flush(w->display);
+    return 0;
+}
+
+int gui_wl_clipboard_set_image(gui_wl *w, const uint8_t *img, size_t img_len,
+                               const char *utf8, size_t utf8_len)
+{
+    struct wl_data_source *src;
+    uint8_t *img_copy;
+    char *txt_copy = NULL;
+    const char *mime;
+    if (!w || !w->data_mgr || !w->data_dev || !img || img_len == 0) return -1;
+    img_copy = (uint8_t *)malloc(img_len);
+    if (!img_copy) return -1;
+    memcpy(img_copy, img, img_len);
+    if (utf8 && utf8_len > 0) {
+        txt_copy = (char *)malloc(utf8_len + 1);
+        if (!txt_copy) { free(img_copy); return -1; }
+        memcpy(txt_copy, utf8, utf8_len);
+        txt_copy[utf8_len] = '\0';
+    }
+    src = wl_data_device_manager_create_data_source(w->data_mgr);
+    if (!src) {
+        free(img_copy);
+        free(txt_copy);
+        return -1;
+    }
+    free(w->clip_img_owned);
+    w->clip_img_owned = img_copy;
+    w->clip_img_owned_len = img_len;
+    mime = detect_image_mime(img_copy, img_len);
+    snprintf(w->clip_img_mime, sizeof(w->clip_img_mime), "%s", mime);
+    free(w->clip_owned);
+    w->clip_owned = txt_copy;
+    w->clip_owned_len = txt_copy ? utf8_len : 0;
+
+    wl_data_source_add_listener(src, &dsrc_listener, w);
+    wl_data_source_offer(src, w->clip_img_mime);
+    if (txt_copy && utf8_len > 0) {
+        wl_data_source_offer(src, "text/plain;charset=utf-8");
+        wl_data_source_offer(src, "text/plain");
+        wl_data_source_offer(src, "UTF8_STRING");
+    }
     wl_data_device_set_selection(w->data_dev, src, w->last_serial);
     w->clip_source = src;
     wl_display_flush(w->display);

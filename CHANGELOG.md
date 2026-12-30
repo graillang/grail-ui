@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Replaced the multi-octave bevel blur ramp with a unified 4-level full-frame Dual-Kawase creamy frost (`σ ≈ 18 px`), sleek sculpted bevel, uniform rim-to-center optical absorption, and crisp thin Fresnel rim in `grail_ui_vk.c` and `liquid_glass.frag`.
+- Hardened Android/mobile stability: pinned live HarfBuzz `hb_font_t` handles during `Shaper` eviction (cap raised to 256) with `hb_buffer_reset`, guarded JNI null/exception paths in `grail_android.c`, clamped logical dimensions in `grail_phone.c`, moved dirty atlas uploads ahead of `gr_swapchain_acquire`, and added Vulkan memory-type / submit error checks in `grail_graphics_crossplatform.patch`.
+- Added `gui_wl_clipboard_set_image` across Wayland (with self-paste fast path), macOS Cocoa, Windows Win32, and phone layers.
 - **Major mobile & desktop UI performance speedups (`text/src/ui_type.grl`, `gpu/grail_ui_vk.c`, `gpu/shaders/liquid_glass.frag`, `gpu/grail_graphics_crossplatform.patch`, `phone/grail_phone.{h,c}`, `android/grail_android.c`, `android/java/ml/grail/ui/GrailActivity.java`)**:
   - Added `ui_type::Shaper` to cache parsed HarfBuzz `hb_face_t` handles, styled `hb_font_t` instances, reusable `hb_buffer_t`, and reusable `hb_raster_draw_t` across shaping/raster calls (~16× faster `measure_width`, ~1.9× faster rasterization, bit-for-bit identical output).
   - Double-buffered Vulkan frame command buffers and mapped prim/glass storage rings (`GUI_FRAMES = 2`) with timeline-fence waits (`gr_fence_wait`) right before swapchain acquire instead of `gr_queue_wait_idle` at `gui_vk_begin_frame`, letting CPU layout/shaping overlap GPU execution.

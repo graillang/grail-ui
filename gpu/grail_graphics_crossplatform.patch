@@ -1,6 +1,6 @@
 diff -ruN a/include/grail/grail_bindless.h b/include/grail/grail_bindless.h
 --- a/include/grail/grail_bindless.h	2026-12-16 21:59:22.964402065 +0000
-+++ b/include/grail/grail_bindless.h	2026-12-30 14:11:57.702164463 +0000
++++ b/include/grail/grail_bindless.h	2026-12-30 21:11:23.380445889 +0000
 @@ -49,6 +49,9 @@
  #ifndef GRAIL_BINDLESS_H
  #define GRAIL_BINDLESS_H
@@ -33,7 +33,7 @@ diff -ruN a/include/grail/grail_bindless.h b/include/grail/grail_bindless.h
      GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
 diff -ruN a/include/grail/grail_rhi.h b/include/grail/grail_rhi.h
 --- a/include/grail/grail_rhi.h	2026-12-22 17:47:35.806001122 +0000
-+++ b/include/grail/grail_rhi.h	2026-12-30 14:11:57.702409805 +0000
++++ b/include/grail/grail_rhi.h	2026-12-30 21:11:23.380546144 +0000
 @@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -60,7 +60,7 @@ diff -ruN a/include/grail/grail_rhi.h b/include/grail/grail_rhi.h
  typedef struct gr_native_swapchain_desc {
 diff -ruN a/src/grail_null.c b/src/grail_null.c
 --- a/src/grail_null.c	2026-12-22 17:47:35.810407934 +0000
-+++ b/src/grail_null.c	2026-12-30 14:11:57.702526097 +0000
++++ b/src/grail_null.c	2026-12-30 21:11:23.380707928 +0000
 @@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -78,7 +78,7 @@ diff -ruN a/src/grail_null.c b/src/grail_null.c
          return GR_ERROR_INVALID_ARGUMENT;
 diff -ruN a/src/grail_vk_common.c b/src/grail_vk_common.c
 --- a/src/grail_vk_common.c	2026-12-16 21:59:22.956084012 +0000
-+++ b/src/grail_vk_common.c	2026-12-30 14:11:57.702626946 +0000
++++ b/src/grail_vk_common.c	2026-12-30 21:11:23.380867593 +0000
 @@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
@@ -215,7 +215,7 @@ diff -ruN a/src/grail_vk_common.c b/src/grail_vk_common.c
  void gr_vk_loader_close(gr_vk_loader *loader)
 diff -ruN a/src/grail_vk_common.h b/src/grail_vk_common.h
 --- a/src/grail_vk_common.h	2026-12-16 21:59:22.953516076 +0000
-+++ b/src/grail_vk_common.h	2026-12-30 14:11:57.702645002 +0000
++++ b/src/grail_vk_common.h	2026-12-30 21:11:23.380911760 +0000
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -231,7 +231,7 @@ diff -ruN a/src/grail_vk_common.h b/src/grail_vk_common.h
  #    include <vulkan/vulkan.h>
 diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 --- a/src/grail_vulkan.c	2026-12-22 17:47:35.865238594 +0000
-+++ b/src/grail_vulkan.c	2026-12-30 14:11:57.709709479 +0000
++++ b/src/grail_vulkan.c	2026-12-30 21:11:23.382979234 +0000
 @@ -166,9 +166,21 @@
      PFN_vkCreateComputePipelines create_compute_pipelines;
      PFN_vkCmdDispatch cmd_dispatch;
@@ -583,7 +583,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
      memset(&info, 0, sizeof(info));
      info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
      info.semaphoreCount = 1;
-@@ -4005,109 +4155,168 @@
+@@ -4005,109 +4155,174 @@
      return GR_OK;
  }
  
@@ -651,7 +651,8 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 +        allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits,
 +                                                       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
 +                                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-+        if (dev->allocate_memory(dev->device, &allocate, NULL, &mem) != VK_SUCCESS ||
++        if (allocate.memoryTypeIndex == UINT32_MAX ||
++            dev->allocate_memory(dev->device, &allocate, NULL, &mem) != VK_SUCCESS ||
 +            dev->bind_buffer_memory(dev->device, buf, mem, 0) != VK_SUCCESS ||
 +            dev->map_memory(dev->device, mem, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
 +            if (mem) dev->free_memory(dev->device, mem, NULL);
@@ -701,13 +702,15 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 +        return GR_ERROR_BACKEND;
 +
 +    memcpy(dev->upload_mapped, rows.data, (size_t)bytes);
-+
-+    dev->reset_command_buffer(dev->upload_cmd, 0);
+ 
++    if (dev->reset_command_buffer(dev->upload_cmd, 0) != VK_SUCCESS)
++        return GR_ERROR_BACKEND;
 +    memset(&begin, 0, sizeof(begin));
 +    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 +    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-+    dev->begin_command_buffer(dev->upload_cmd, &begin);
- 
++    if (dev->begin_command_buffer(dev->upload_cmd, &begin) != VK_SUCCESS)
++        return GR_ERROR_BACKEND;
++
 +    full_replace = (x == 0 && y == 0 && width == texture->width && height == texture->height);
      memset(&barrier, 0, sizeof(barrier));
      barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -753,7 +756,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1,
                                &barrier);
 -}
- 
+-
 -gr_result gr_vk_abi_texture_write(gr_handle texture_handle, uint32_t mip, uint32_t layer,
 -                                  uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 -                                  gr_span_u8 rows)
@@ -779,7 +782,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 -    if (rows.len < (size_t)bytes)
 -        return GR_ERROR_INVALID_ARGUMENT;
 -    dev = texture->device;
--
+ 
 -    memset(&info, 0, sizeof(info));
 -    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
 -    info.size = bytes;
@@ -798,19 +801,21 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 -        dev->map_memory(dev->device, memory, 0, VK_WHOLE_SIZE, 0, &mapped) != VK_SUCCESS) {
 -        if (memory) dev->free_memory(dev->device, memory, NULL);
 -        dev->destroy_buffer(dev->device, staging, NULL);
--        return GR_ERROR_BACKEND;
-+    dev->end_command_buffer(dev->upload_cmd);
++    if (dev->end_command_buffer(dev->upload_cmd) != VK_SUCCESS)
+         return GR_ERROR_BACKEND;
 +    memset(&submit, 0, sizeof(submit));
 +    submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 +    submit.commandBufferCount = 1;
 +    submit.pCommandBuffers = &dev->upload_cmd;
 +    if (dev->upload_fence && dev->reset_fences && dev->wait_for_fences) {
-+        dev->reset_fences(dev->device, 1, &dev->upload_fence);
-+        dev->queue_submit(dev->graphics_queue, 1, &submit, dev->upload_fence);
-+        dev->wait_for_fences(dev->device, 1, &dev->upload_fence, VK_TRUE, UINT64_MAX);
++        if (dev->reset_fences(dev->device, 1, &dev->upload_fence) != VK_SUCCESS ||
++            dev->queue_submit(dev->graphics_queue, 1, &submit, dev->upload_fence) != VK_SUCCESS ||
++            dev->wait_for_fences(dev->device, 1, &dev->upload_fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
++            return GR_ERROR_BACKEND;
 +    } else {
-+        dev->queue_submit(dev->graphics_queue, 1, &submit, VK_NULL_HANDLE);
-+        dev->queue_wait_idle(dev->graphics_queue);
++        if (dev->queue_submit(dev->graphics_queue, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS ||
++            dev->queue_wait_idle(dev->graphics_queue) != VK_SUCCESS)
++            return GR_ERROR_BACKEND;
      }
 -    memcpy(mapped, rows.data, (size_t)bytes);
 -    dev->unmap_memory(dev->device, memory);

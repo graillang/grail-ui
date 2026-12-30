@@ -41,12 +41,23 @@ static int threw(JNIEnv *env)
 
 static jobject decor_view(JNIEnv *env, jobject activity)
 {
-    jclass ac = (*env)->GetObjectClass(env, activity);
-    jobject win = (*env)->CallObjectMethod(env, activity,
-        (*env)->GetMethodID(env, ac, "getWindow", "()Landroid/view/Window;"));
-    jclass wc = (*env)->GetObjectClass(env, win);
-    return (*env)->CallObjectMethod(env, win,
-        (*env)->GetMethodID(env, wc, "getDecorView", "()Landroid/view/View;"));
+    jclass ac, wc;
+    jmethodID gm, dm;
+    jobject win, view;
+    if (!activity) return NULL;
+    ac = (*env)->GetObjectClass(env, activity);
+    if (threw(env) || !ac) return NULL;
+    gm = (*env)->GetMethodID(env, ac, "getWindow", "()Landroid/view/Window;");
+    if (threw(env) || !gm) return NULL;
+    win = (*env)->CallObjectMethod(env, activity, gm);
+    if (threw(env) || !win) return NULL;
+    wc = (*env)->GetObjectClass(env, win);
+    if (threw(env) || !wc) return NULL;
+    dm = (*env)->GetMethodID(env, wc, "getDecorView", "()Landroid/view/View;");
+    if (threw(env) || !dm) return NULL;
+    view = (*env)->CallObjectMethod(env, win, dm);
+    if (threw(env)) return NULL;
+    return view;
 }
 
 static uint32_t unicode_of(gui_wl *w, const AInputEvent *in)
@@ -194,10 +205,14 @@ static void read_insets(gui_wl *w, float out[4])
     memset(out, 0, 4 * sizeof(float));
     if (app_of(w)->activity->sdkVersion < 30 || (*env)->PushLocalFrame(env, 16) != 0) return;
     {
-        jobject view = decor_view(env, app_of(w)->activity->clazz), insets, box;
-        jclass vc = (*env)->GetObjectClass(env, view), type, ic, bc;
-        insets = (*env)->CallObjectMethod(env, view,
-            (*env)->GetMethodID(env, vc, "getRootWindowInsets", "()Landroid/view/WindowInsets;"));
+        jobject view = decor_view(env, app_of(w)->activity->clazz), insets = NULL, box = NULL;
+        jclass vc, type, ic, bc;
+        if (!view) { (*env)->PopLocalFrame(env, NULL); return; }
+        vc = (*env)->GetObjectClass(env, view);
+        if (!threw(env) && vc) {
+            jmethodID rm = (*env)->GetMethodID(env, vc, "getRootWindowInsets", "()Landroid/view/WindowInsets;");
+            if (!threw(env) && rm) insets = (*env)->CallObjectMethod(env, view, rm);
+        }
         if (!threw(env) && insets) {
             static const char *const names[4] = { "left", "top", "right", "bottom" };
             jint mask;
@@ -267,7 +282,7 @@ void phone_pump(gui_wl *w, int timeout_ms)
 /* What the keyboard's field did (GrailActivity), on the Java thread. */
 JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_edit(JNIEnv *env, jclass c, jint backspaces, jstring text)
 {
-    const jchar *u = (*env)->GetStringChars(env, text, NULL);
+    const jchar *u = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     jsize n = u ? (*env)->GetStringLength(env, text) : 0;
     char *out = malloc((size_t)n * 3 + 1);
     size_t used = 0;

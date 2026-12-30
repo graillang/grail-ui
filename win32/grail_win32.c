@@ -1133,6 +1133,61 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
     return 0;
 }
 
+int gui_wl_clipboard_set_image(gui_wl *w, const uint8_t *img, size_t img_len,
+                               const char *utf8, size_t utf8_len)
+{
+    UINT pfmt = png_clip_format();
+    HGLOBAL himg;
+    HGLOBAL htxt = NULL;
+    void *dst;
+    if (!img || img_len == 0 || !pfmt)
+        return -1;
+    himg = GlobalAlloc(GMEM_MOVEABLE, img_len);
+    if (!himg)
+        return -1;
+    dst = GlobalLock(himg);
+    if (!dst) {
+        GlobalFree(himg);
+        return -1;
+    }
+    memcpy(dst, img, img_len);
+    GlobalUnlock(himg);
+    if (utf8 && utf8_len > 0) {
+        wchar_t *wstr = utf8_to_utf16_alloc(utf8, utf8_len);
+        if (wstr) {
+            size_t wlen = wcslen(wstr) + 1u;
+            htxt = GlobalAlloc(GMEM_MOVEABLE, wlen * sizeof(wchar_t));
+            if (htxt) {
+                void *tdst = GlobalLock(htxt);
+                if (tdst) {
+                    memcpy(tdst, wstr, wlen * sizeof(wchar_t));
+                    GlobalUnlock(htxt);
+                } else {
+                    GlobalFree(htxt);
+                    htxt = NULL;
+                }
+            }
+            free(wstr);
+        }
+    }
+    if (!OpenClipboard(w ? w->hwnd : NULL)) {
+        GlobalFree(himg);
+        if (htxt) GlobalFree(htxt);
+        return -1;
+    }
+    EmptyClipboard();
+    if (!SetClipboardData(pfmt, himg)) {
+        CloseClipboard();
+        GlobalFree(himg);
+        if (htxt) GlobalFree(htxt);
+        return -1;
+    }
+    if (htxt && !SetClipboardData(CF_UNICODETEXT, htxt))
+        GlobalFree(htxt);
+    CloseClipboard();
+    return 0;
+}
+
 static void pump_messages(void)
 {
     MSG msg;

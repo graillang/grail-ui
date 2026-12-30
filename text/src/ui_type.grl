@@ -107,7 +107,7 @@ pub fn stem_darkening(px: f64, weight: f64) -> (f64, f64) {
     (sx, sx * (2.0 / 3.0))
 }
 extern "C" lib "harfbuzz" fn hb_buffer_create() -> CPtr;
-extern "C" lib "harfbuzz" fn hb_buffer_clear_contents(buf: CPtr);
+extern "C" lib "harfbuzz" fn hb_buffer_reset(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_destroy(buf: CPtr);
 extern "C" lib "harfbuzz" fn hb_buffer_add_utf8(
     buf: CPtr,
@@ -1202,6 +1202,7 @@ struct CachedFace {
 }
 
 struct CachedFont {
+    id: u64,
     face_idx: u64,
     px_bits: u64,
     weight_bits: u64,
@@ -1214,6 +1215,10 @@ pub struct Shaper {
     faces: []CachedFace = [],
     fonts: []CachedFont = [],
     font_next: u64 = 0,
+    next_id: u64 = 1,
+    last_id: u64 = 0,
+    pin0: u64 = 0,
+    pin1: u64 = 0,
     buf: CPtr = CPtr::null(),
     draw: CPtr = CPtr::null()
 }
@@ -1309,6 +1314,7 @@ impl Shaper {
             e := &self.fonts[i];
             if e.face_idx == face_idx && e.px_bits == px_bits && e.weight_bits == weight_bits &&
                 e.optical_bits == optical_bits && e.stem_darkening == sd {
+                self.last_id = e.id;
                 return Some(e.font);
             }
         }
@@ -1329,14 +1335,26 @@ impl Shaper {
                     hb_font_set_synthetic_bold(f, (sx / style.px).f32(), (sy / style.px).f32(), 1);
                 }
             }
-            entry := CachedFont { face_idx, px_bits, weight_bits, optical_bits, stem_darkening: sd, font: f };
-            if self.fonts.len() < 64 {
+            id := self.next_id;
+            self.next_id += 1;
+            self.last_id = id;
+            entry := CachedFont { id, face_idx, px_bits, weight_bits, optical_bits, stem_darkening: sd, font: f };
+            if self.fonts.len() < 256 {
                 self.fonts.push(entry);
             } else {
-                slot := self.font_next % self.fonts.len();
+                n_fonts := self.fonts.len();
+                mut slot := self.font_next % n_fonts;
+                for step in n_fonts {
+                    cand := (self.font_next + step) % n_fonts;
+                    cid := self.fonts[cand].id;
+                    if cid != self.pin0 && cid != self.pin1 {
+                        slot = cand;
+                        break;
+                    }
+                }
                 hb_font_destroy(self.fonts[slot].font);
                 self.fonts[slot] = entry;
-                self.font_next = (slot + 1) % self.fonts.len();
+                self.font_next = (slot + 1) % n_fonts;
             }
             Some(f)
         }
@@ -1359,7 +1377,7 @@ impl Shaper {
                 self.buf = hb_buffer_create();
                 if self.buf.is_null() { return None; }
             } else {
-                hb_buffer_clear_contents(self.buf);
+                hb_buffer_reset(self.buf);
             }
             buf := self.buf;
             n := text.len().i32();
@@ -1409,6 +1427,7 @@ impl Shaper {
             } else { style };
             Some(font) := unsafe { self.font_for(fallback, alt_style) } else { return Some(base); };
             other.* = font;
+            if face == 1 { self.pin1 = self.last_id; }
         }
         Some(alt) := unsafe { self.shape_cached(other.*, text, style.tabular, limit, direction, script) } else { return Some(base); };
         if !ascending(&base) || !ascending(&alt) { return Some(base); }
@@ -1517,7 +1536,9 @@ impl Shaper {
         if text.len() == 0 { return Some(0.0); }
         if text.len() > 4096 || !text.is_utf8() { return None; }
         unsafe {
+            self.pin0 = 0; self.pin1 = 0;
             f := self.font_for(font, style)?;
+            self.pin0 = self.last_id;
             mut other := CPtr::null();
             run := self.resolve_cached(f, fallback, &mut other, text, style, 4096)?;
             mut adv: f64 = 0.0;
@@ -1531,7 +1552,9 @@ impl Shaper {
     pub fn raster_with_fallback(&mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style, phase: u64 = 0) -> Run? {
         if phase >= 4 { return None; }
         unsafe {
+            self.pin0 = 0; self.pin1 = 0;
             f := self.font_for(font, style)?;
+            self.pin0 = self.last_id;
             mut other := CPtr::null();
             run := self.resolve_cached(f, fallback, &mut other, text, style, 1024)?;
             self.draw_run_cached(f, other, &run, true, false, false, phase)
@@ -1580,7 +1603,9 @@ impl Shaper {
             return []Line();
         }
         unsafe {
+            self.pin0 = 0; self.pin1 = 0;
             f := self.font_for(font, style) ?? return []Line();
+            self.pin0 = self.last_id;
             cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
             mut lines := []Line();
             mut other := CPtr::null();
@@ -1604,7 +1629,9 @@ impl Shaper {
     ) -> VisualLine? {
         if !valid_line(text, runs) { return None; }
         unsafe {
+            self.pin0 = 0; self.pin1 = 0;
             f := self.font_for(font, style)?;
+            self.pin0 = self.last_id;
             mut other := CPtr::null();
             mut glyphs := Shaped { infos: [], positions: [] };
             mut clusters := []VisualCluster();
@@ -1642,7 +1669,9 @@ impl Shaper {
         if text.len() > 1024 || emoji.len() == 0 { return None; }
         for b in text { if b == 10 || b == 13 { return None; } }
         unsafe {
+            self.pin0 = 0; self.pin1 = 0;
             f := self.font_for(font, style)?;
+            self.pin0 = self.last_id;
             mut other := CPtr::null();
             mut color := CPtr::null();
             run := self.colored_cached(f, fallback, &mut other, emoji, &mut color, text, style, 1024)?;

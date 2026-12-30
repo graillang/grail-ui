@@ -931,6 +931,38 @@ int gui_wl_clipboard_set(gui_wl *w, const char *utf8, size_t len)
     }
 }
 
+int gui_wl_clipboard_set_image(gui_wl *w, const uint8_t *img, size_t img_len,
+                               const char *utf8, size_t utf8_len)
+{
+    (void)w;
+    if (!img || img_len == 0) return -1;
+    @autoreleasepool {
+        NSData *raw = [NSData dataWithBytes:img length:img_len];
+        if (!raw) return -1;
+        NSData *png = nil;
+        if (img_len >= 8 && img[0] == 0x89 && img[1] == 'P' && img[2] == 'N' && img[3] == 'G') {
+            png = raw;
+        } else {
+            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:raw];
+            if (rep)
+                png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        [pb clearContents];
+        NSMutableArray<NSPasteboardType> *types = [NSMutableArray array];
+        if (png) [types addObject:NSPasteboardTypePNG];
+        else [types addObject:(NSPasteboardType)@"public.jpeg"];
+        NSString *s = (utf8 && utf8_len > 0)
+            ? [[NSString alloc] initWithBytes:utf8 length:utf8_len encoding:NSUTF8StringEncoding]
+            : nil;
+        if (s) [types addObject:NSPasteboardTypeString];
+        [pb declareTypes:types owner:nil];
+        BOOL ok = [pb setData:(png ? png : raw) forType:(png ? NSPasteboardTypePNG : (NSPasteboardType)@"public.jpeg")];
+        if (s) [pb setString:s forType:NSPasteboardTypeString];
+        return ok ? 0 : -1;
+    }
+}
+
 static void pump_cocoa(NSDate *until)
 {
     @autoreleasepool {

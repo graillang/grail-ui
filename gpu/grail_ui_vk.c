@@ -84,16 +84,12 @@ struct gui_vk {
     int headless;
     char device_name[128];
 
-    /* Offscreen targets: linear HDR scene (RGBA16F) + 5-level Dual-Kawase pyramid + intermediate smooth fine/mid octaves */
+    /* Offscreen targets: linear HDR scene (RGBA16F) + 4-level Dual-Kawase creamy frost pyramid */
     gr_handle scene_tex, scene_view;
     uint32_t scene_slot;
-    gr_handle blur_tex[5], blur_view[5];
-    uint32_t blur_slot[5];
-    uint32_t blur_w[5], blur_h[5];
-    gr_handle blur_fine_tex, blur_fine_view;
-    uint32_t blur_fine_slot;
-    gr_handle blur_mid_tex, blur_mid_view;
-    uint32_t blur_mid_slot;
+    gr_handle blur_tex[4], blur_view[4];
+    uint32_t blur_slot[4];
+    uint32_t blur_w[4], blur_h[4];
     gr_handle out_tex, out_view; /* headless only */
     int targets_initialized;
 
@@ -281,14 +277,10 @@ static void retire_targets(gui_vk *r)
     int i;
     if (r->scene_view) { gr_device_retire(r->device, r->scene_view, after); r->scene_view = 0; }
     if (r->scene_tex)  { gr_device_retire(r->device, r->scene_tex, after);  r->scene_tex = 0; }
-    for (i = 0; i < 5; ++i) {
+    for (i = 0; i < 4; ++i) {
         if (r->blur_view[i]) { gr_device_retire(r->device, r->blur_view[i], after); r->blur_view[i] = 0; }
         if (r->blur_tex[i])  { gr_device_retire(r->device, r->blur_tex[i], after);  r->blur_tex[i] = 0; }
     }
-    if (r->blur_fine_view) { gr_device_retire(r->device, r->blur_fine_view, after); r->blur_fine_view = 0; }
-    if (r->blur_fine_tex)  { gr_device_retire(r->device, r->blur_fine_tex, after);  r->blur_fine_tex = 0; }
-    if (r->blur_mid_view)  { gr_device_retire(r->device, r->blur_mid_view, after);  r->blur_mid_view = 0; }
-    if (r->blur_mid_tex)   { gr_device_retire(r->device, r->blur_mid_tex, after);   r->blur_mid_tex = 0; }
     if (r->out_view) { gr_device_retire(r->device, r->out_view, after); r->out_view = 0; }
     if (r->out_tex)  { gr_device_retire(r->device, r->out_tex, after);  r->out_tex = 0; }
     r->targets_initialized = 0;
@@ -315,8 +307,8 @@ static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
     bh = (h + 1u) / 2u;
     if (bw < 1u) bw = 1u;
     if (bh < 1u) bh = 1u;
-    for (i = 0; i < 5; ++i) {
-        static const char *names[5] = { "blur_half", "blur_quarter", "blur_eighth", "blur_sixteenth", "blur_thirtysecond" };
+    for (i = 0; i < 4; ++i) {
+        static const char *names[4] = { "blur_half", "blur_quarter", "blur_eighth", "blur_sixteenth" };
         if (bw < 1u) bw = 1u;
         if (bh < 1u) bh = 1u;
         r->blur_w[i] = bw;
@@ -327,12 +319,6 @@ static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
         bw = (bw + 1u) / 2u;
         bh = (bh + 1u) / 2u;
     }
-    if (create_rt(r, r->blur_w[0], r->blur_h[0], GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_fine",
-                  &r->blur_fine_tex, &r->blur_fine_view, &r->blur_fine_slot) != 0)
-        return -1;
-    if (create_rt(r, r->blur_w[1], r->blur_h[1], GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_mid",
-                  &r->blur_mid_tex, &r->blur_mid_view, &r->blur_mid_slot) != 0)
-        return -1;
 
     if (r->headless) {
         if (create_rt(r, w, h, GR_FORMAT_R8G8B8A8_UNORM, GR_TEXTURE_USAGE_TRANSFER_SRC, "headless_out",
@@ -628,6 +614,7 @@ uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t 
 
     if (rgba) {
         gr_span_u8 span = { rgba, (size_t)w * (size_t)h * 4u };
+        wait_prior_frame(r);
         if (gr_texture_write(r->textures[idx].tex, 0, 0, 0, 0, w, h, span) != GR_OK)
             return 0;
     }
@@ -1030,94 +1017,16 @@ static void barrier_tex(gr_handle cmd, gr_handle tex, uint32_t src, uint32_t dst
     gr_cmd_barrier(cmd, &b, 1);
 }
 
-typedef struct blur_rect {
-    float x0, y0, x1, y1;
-} blur_rect;
-
-static uint32_t compute_glass_blur_rects(const gui_vk *r, blur_rect out[4])
-{
-    const gpu_glass *panels = r->glass_ptr[r->frame_slot];
-    uint32_t count = 0;
-    float fw = (float)r->width;
-    float fh = (float)r->height;
-    for (uint32_t i = 0; i < r->glass_count; ++i) {
-        const gpu_glass *g = &panels[i];
-        float pad = g->optics[2] * 2.0f + g->optics[3] + 128.0f;
-        if (pad < 144.0f) pad = 144.0f;
-        float x0 = g->rect[0] - pad;
-        float y0 = g->rect[1] - pad;
-        float x1 = g->rect[0] + g->rect[2] + pad;
-        float y1 = g->rect[1] + g->rect[3] + pad;
-        if (x0 < 0.0f) x0 = 0.0f;
-        if (y0 < 0.0f) y0 = 0.0f;
-        if (x1 > fw) x1 = fw;
-        if (y1 > fh) y1 = fh;
-        if (x1 <= x0 || y1 <= y0) continue;
-
-        int merged = 0;
-        for (uint32_t j = 0; j < count; ++j) {
-            if (x0 <= out[j].x1 + 16.0f && x1 + 16.0f >= out[j].x0 &&
-                y0 <= out[j].y1 + 16.0f && y1 + 16.0f >= out[j].y0) {
-                if (x0 < out[j].x0) out[j].x0 = x0;
-                if (y0 < out[j].y0) out[j].y0 = y0;
-                if (x1 > out[j].x1) out[j].x1 = x1;
-                if (y1 > out[j].y1) out[j].y1 = y1;
-                merged = 1;
-                break;
-            }
-        }
-        if (!merged) {
-            if (count < 4u) {
-                out[count].x0 = x0; out[count].y0 = y0;
-                out[count].x1 = x1; out[count].y1 = y1;
-                count++;
-            } else {
-                /* Fallback to full screen when >4 disjoint glass regions exist */
-                out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
-                return 1u;
-            }
-        }
-    }
-    /* Collapse any newly overlapping pairs */
-    for (uint32_t a = 0; a < count; ++a) {
-        for (uint32_t b = a + 1; b < count; ) {
-            if (out[a].x0 <= out[b].x1 + 16.0f && out[a].x1 + 16.0f >= out[b].x0 &&
-                out[a].y0 <= out[b].y1 + 16.0f && out[a].y1 + 16.0f >= out[b].y0) {
-                if (out[b].x0 < out[a].x0) out[a].x0 = out[b].x0;
-                if (out[b].y0 < out[a].y0) out[a].y0 = out[b].y0;
-                if (out[b].x1 > out[a].x1) out[a].x1 = out[b].x1;
-                if (out[b].y1 > out[a].y1) out[a].y1 = out[b].y1;
-                out[b] = out[--count];
-            } else {
-                ++b;
-            }
-        }
-    }
-    if (count == 0) {
-        out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
-        return 1u;
-    }
-    float area = 0.0f;
-    for (uint32_t i = 0; i < count; ++i)
-        area += (out[i].x1 - out[i].x0) * (out[i].y1 - out[i].y0);
-    if (area > fw * fh * 0.75f) {
-        out[0].x0 = 0.0f; out[0].y0 = 0.0f; out[0].x1 = fw; out[0].y1 = fh;
-        return 1u;
-    }
-    return count;
-}
-
 static void run_kawase_pass(gui_vk *r, gr_handle cmd, gr_handle pipe, gr_handle dst_tex, gr_handle dst_view,
                             uint32_t dst_w, uint32_t dst_h,
                             uint32_t src_slot, uint32_t src_w, uint32_t src_h, float offset,
-                            uint32_t dst_old_state, const blur_rect *rects, uint32_t rect_count)
+                            uint32_t dst_old_state)
 {
     gr_color_attachment att;
     gr_render_begin rb;
     gr_draw draw;
     struct { float inv_x, inv_y, offset; uint32_t src_tex; } pc;
-    float sx = (float)dst_w / (float)(r->width ? r->width : 1u);
-    float sy = (float)dst_h / (float)(r->height ? r->height : 1u);
+    (void)r;
 
     barrier_tex(cmd, dst_tex, dst_old_state, GR_STATE_COLOR_ATTACHMENT);
 
@@ -1133,6 +1042,7 @@ static void run_kawase_pass(gui_vk *r, gr_handle cmd, gr_handle pipe, gr_handle 
     rb.render_h = dst_h;
     gr_cmd_begin_render(cmd, &rb);
     gr_cmd_set_viewport(cmd, 0.0f, 0.0f, (float)dst_w, (float)dst_h, 0.0f, 1.0f);
+    gr_cmd_set_scissor(cmd, 0, 0, dst_w, dst_h);
     gr_cmd_bind_pipeline(cmd, pipe);
 
     pc.inv_x = 1.0f / (float)(src_w ? src_w : 1u);
@@ -1145,28 +1055,14 @@ static void run_kawase_pass(gui_vk *r, gr_handle cmd, gr_handle pipe, gr_handle 
     draw.head.size = sizeof(draw);
     draw.vertex_count = 3;
     draw.instance_count = 1;
-    for (uint32_t i = 0; i < rect_count; ++i) {
-        int32_t x0 = (int32_t)floorf(rects[i].x0 * sx) - 4;
-        int32_t y0 = (int32_t)floorf(rects[i].y0 * sy) - 4;
-        int32_t x1 = (int32_t)ceilf(rects[i].x1 * sx) + 4;
-        int32_t y1 = (int32_t)ceilf(rects[i].y1 * sy) + 4;
-        if (x0 < 0) x0 = 0;
-        if (y0 < 0) y0 = 0;
-        if (x1 > (int32_t)dst_w) x1 = (int32_t)dst_w;
-        if (y1 > (int32_t)dst_h) y1 = (int32_t)dst_h;
-        if (x1 <= x0 || y1 <= y0) continue;
-        gr_cmd_set_scissor(cmd, x0, y0, (uint32_t)(x1 - x0), (uint32_t)(y1 - y0));
-        gr_cmd_draw(cmd, &draw);
-    }
+    gr_cmd_draw(cmd, &draw);
     gr_cmd_end_render(cmd);
 
     barrier_tex(cmd, dst_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 }
 
-static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_res, uint32_t final_dst_state)
+static void flush_dirty_atlas(gui_vk *r)
 {
-    uint32_t slot = r->frame_slot;
-    gr_handle cmd = r->cmd[slot];
     for (uint32_t p = 0; p < GUI_ATLAS_PAGES; ++p) {
         atlas_page *ap = &r->atlas[p];
         if (ap->dirty && ap->tex_id != 0 && ap->cpu != NULL &&
@@ -1185,6 +1081,12 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
             ap->dirty_y1 = 0;
         }
     }
+}
+
+static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_res, uint32_t final_dst_state)
+{
+    uint32_t slot = r->frame_slot;
+    gr_handle cmd = r->cmd[slot];
     gr_color_attachment att;
     gr_render_begin rb;
     gr_draw draw;
@@ -1293,38 +1195,23 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     gr_cmd_end_render(cmd);
     barrier_tex(cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 
-    /* Pass 2: Multi-octave Dual-Kawase glass frost pyramid:
-     *   - blur_fine_tex (1/2 res, 1/4->1/2 up, σ≈3.8 px) for smooth bezel melt
-     *   - blur_mid_tex  (1/4 res, 1/8->1/4 up, σ≈9.5 px) for continuous shoulder diffusion
-     *   - blur_tex[0]   (1/2 res, 5-level 1/32->1/2 up, σ≈38 px) for silky deep frosted interior
-     * Deep mips (<=1/8 res) and blur_mid run full-frame so wide blur taps never clip against scissor bounds. */
+    /* Pass 2: Full-frame 4-level Dual-Kawase creamy glass frost (1/16 -> 1/2 res, σ≈18 px).
+     * Runs full-frame across all levels so wide blur taps never clip against scissor bounds. */
     {
-        blur_rect rects[4];
-        blur_rect full_rect = { 0.0f, 0.0f, (float)r->width, (float)r->height };
-        uint32_t rc = compute_glass_blur_rects(r, rects);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->scene_slot, r->width, r->height, 1.0f, blur_old, rects, rc);
+                        r->scene_slot, r->width, r->height, 1.00f, blur_old);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.25f, blur_old, rects, rc);
+                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.20f, blur_old);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.5f, blur_old, &full_rect, 1u);
-        /* Snapshot intermediate smooth octaves before the deep upsample overwrites blur_tex[0..2]. */
-        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_fine_tex, r->blur_fine_view, r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.0f, blur_old, rects, rc);
-        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_mid_tex, r->blur_mid_view, r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.25f, blur_old, &full_rect, 1u);
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.40f, blur_old);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[3], r->blur_view[3], r->blur_w[3], r->blur_h[3],
-                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.75f, blur_old, &full_rect, 1u);
-        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[4], r->blur_view[4], r->blur_w[4], r->blur_h[4],
-                        r->blur_slot[3], r->blur_w[3], r->blur_h[3], 2.0f, blur_old, &full_rect, 1u);
-        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[3], r->blur_view[3], r->blur_w[3], r->blur_h[3],
-                        r->blur_slot[4], r->blur_w[4], r->blur_h[4], 1.75f, GR_STATE_SHADER_READ, &full_rect, 1u);
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.60f, blur_old);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
-                        r->blur_slot[3], r->blur_w[3], r->blur_h[3], 1.5f, GR_STATE_SHADER_READ, &full_rect, 1u);
+                        r->blur_slot[3], r->blur_w[3], r->blur_h[3], 1.50f, GR_STATE_SHADER_READ);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.25f, GR_STATE_SHADER_READ, rects, rc);
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.30f, GR_STATE_SHADER_READ);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.0f, GR_STATE_SHADER_READ, rects, rc);
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.15f, GR_STATE_SHADER_READ);
         r->targets_initialized = 1;
     }
 
@@ -1363,7 +1250,7 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     {
         struct {
             float vx, vy;
-            uint32_t buf_idx, base_inst, scene_tex, fine_tex, mid_tex, blur_tex, panel_count, _pad0;
+            uint32_t buf_idx, base_inst, scene_tex, blur_tex, panel_count, _pad0;
         } pc;
         gr_cmd_bind_pipeline(cmd, r->pipe_glass_swap);
         pc.vx = (float)r->width;
@@ -1371,8 +1258,6 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
         pc.buf_idx = r->glass_slot[slot];
         pc.base_inst = 0;
         pc.scene_tex = r->scene_slot;
-        pc.fine_tex = r->blur_fine_slot;
-        pc.mid_tex = r->blur_mid_slot;
         pc.blur_tex = r->blur_slot[0];
         pc.panel_count = r->glass_count;
         pc._pad0 = 0;
@@ -1425,6 +1310,7 @@ int gui_vk_end_frame(gui_vk *r)
 
     if (!r || r->headless || !r->swapchain) return -1;
     wait_prior_frame(r);
+    flush_dirty_atlas(r);
     st = gr_swapchain_acquire(r->swapchain, 1000000000ull, &img_idx, &swap_view, &needs_recreate);
     if (st == GR_ERROR_NOT_READY || needs_recreate)
         return 1;
@@ -1447,6 +1333,7 @@ int gui_vk_end_frame_readback(gui_vk *r, uint8_t *out_rgba)
     gr_mut_span_u8 out;
     if (!r || !r->headless || !out_rgba) return -1;
     wait_prior_frame(r);
+    flush_dirty_atlas(r);
     if (record_and_submit(r, r->out_view, r->out_tex, GR_STATE_SHADER_READ) != 0)
         return -1;
     wait_prior_frame(r);
