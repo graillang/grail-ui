@@ -1,18 +1,15 @@
 module ui_glass;
-use math;
 use ui_motion;
 use ui_paint;
 
 // Centralized surface opacity / translucency tokens — edit here to tune the whole app at once.
 pub const WINDOW_ALPHA: f64 = 0.81;      // Translucent window backdrop canvas (1.0 = opaque)
 pub const GLASS_DOCK_TINT: f64 = 0.46;   // Composer dock absorption density (light removed, never added; 0.80+ fades to opaque paint)
-pub const GLASS_SHEET_TINT: f64 = 0.60;  // Header & popover absorption density
+pub const GLASS_CARD_TINT: f64 = 0.50;   // Floating card & popover absorption density (Sessions standard)
+pub const GLASS_SHEET_TINT: f64 = 0.60;  // Header bar absorption density
 pub const GLASS_DOCK_RIM: f64 = 0.36;    // Composer dock rim light strength
-pub const GLASS_SHEET_RIM: f64 = 0.34;   // Header & popover rim light strength
-pub const POPOVER_FILL_TOP: f64 = 0.76;  // Floating popover card top fill (Team / Picker)
-pub const POPOVER_FILL_BOT: f64 = 0.82;  // Floating popover card bottom fill
-pub const MODAL_FILL_TOP: f64 = 0.96;    // Modal surface top fill (Settings)
-pub const MODAL_FILL_BOT: f64 = 0.97;    // Modal surface bottom fill
+pub const GLASS_CARD_RIM: f64 = 0.42;    // Floating card & popover rim light strength (Sessions standard)
+pub const GLASS_SHEET_RIM: f64 = 0.34;   // Header bar rim light strength
 
 // Liquid Glass optical material parameters (renderer-agnostic, $no_alloc).
 // Designed for continuous-curvature G2 squircle SDF shaders with fragment
@@ -53,6 +50,23 @@ $no_alloc pub fn dock() -> Material {
 }
 
 // Floating header bar or side rail.
+// Standard floating Liquid Glass card (Sessions card, Subagents, Goal, Plan, Watchers, Picker, Question, modals).
+$no_alloc pub fn card() -> Material {
+    Material {
+        tint_rgb: 0x17161a,
+        tint_alpha: GLASS_CARD_TINT,
+        ior: 1.45,
+        bevel_px: 27.0,
+        refraction_px: 18.0,
+        dispersion: 0.22,
+        vibrancy: 1.35,
+        blur_mix: 1.0,
+        rim_strength: GLASS_CARD_RIM,
+        shadow_px: 24.0,
+        shadow_alpha: 0.18,
+    }
+}
+
 $no_alloc pub fn sheet() -> Material {
     Material {
         tint_rgb: 0x17161a,
