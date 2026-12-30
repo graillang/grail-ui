@@ -20,6 +20,8 @@ layout(push_constant) uniform Push {
     uint buf_idx;
     uint base_inst;
     uint scene_tex;
+    uint fine_tex;
+    uint mid_tex;
     uint blur_tex;
     uint panel_count;
     uint _pad0;

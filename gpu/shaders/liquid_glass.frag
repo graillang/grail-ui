@@ -21,8 +21,10 @@ layout(push_constant) uniform Push {
     vec2 viewport;
     uint buf_idx;
     uint base_inst;
-    uint scene_tex;
-    uint blur_tex;     // 5-level Dual-Kawase creamy frost, half resolution
+    uint scene_tex;    // full-res crisp scene (σ = 0 px)
+    uint fine_tex;     // half-res 2-level Dual-Kawase (σ ≈ 3.8 px)
+    uint mid_tex;      // quarter-res 3-level Dual-Kawase (σ ≈ 9.5 px)
+    uint blur_tex;     // half-res 5-level Dual-Kawase deep frost (σ ≈ 38 px)
     uint panel_count;
     uint _pad0;
 } pc;
@@ -157,39 +159,71 @@ void main() {
     // Lip: five taps act as minification filter and prism at once (red bends least)
     const vec3 PRISM[5] = vec3[](vec3(0.50, 0.05, 0.0), vec3(0.35, 0.25, 0.05), vec3(0.15, 0.40, 0.15),
                                  vec3(0.0, 0.25, 0.35), vec3(0.0, 0.05, 0.45));
-    // Crisp refractive outer bezel transitioning cleanly into the deep 5-level frosted interior
-    float inner = smoothstep(0.12 * rl, 0.42 * rl, d);
-    float frost = smoothstep(0.12 * rl, 0.40 * rl, d) * clamp(g.look.z, 0.0, 1.0);
-    vec4 soft = tex_at(pc.blur_tex, src);
-    vec3 body = unpremul_lin(soft);
+    // Continuous 4-octave optical blur cascade (crisp lip -> fine -> mid -> 5-level deep frost):
+    // blur radius widens monotonically off the curved meniscus so refracted strokes melt seamlessly
+    // into frosted mist instead of cross-fading sharp pixels straight into deep fog.
+    float blur_amt = clamp(g.look.z, 0.0, 1.0);
+    float w_fine = smoothstep(0.06 * rl, 0.24 * rl, d) * blur_amt;  // ~1.6..6.5 px:  scene -> fine (σ≈3.8 px)
+    float w_mid  = smoothstep(0.16 * rl, 0.44 * rl, d) * blur_amt;  // ~4.3..11.9 px: fine  -> mid  (σ≈9.5 px)
+    float w_deep = smoothstep(0.32 * rl, 0.85 * rl, d) * blur_amt;  // ~8.6..23.0 px: mid   -> deep (σ≈38 px)
+    vec4 deep_s = tex_at(pc.blur_tex, src);
+    vec3 body = unpremul_lin(deep_s);
     vec3 col = body;
-    float bg_a = soft.a;
-    if (frost < 0.999) {
-        float spread = 0.5 * squeeze + 0.4 * g.look.x * abs(s);
-        if (spread > 0.15) {
-            vec3 sum = vec3(0.0), wa = vec3(0.0);
-            for (int i = 0; i < 5; ++i) {
-                vec4 c = tex_at(pc.scene_tex, src + n2d * (spread * (float(i) - 2.0) * 0.5));
-                sum += c.rgb * PRISM[i];
-                wa += c.a * PRISM[i];
-            }
-            col = mix(sum / max(wa, vec3(1e-4)), body, frost);
-            bg_a = mix(wa.g, soft.a, frost);
+    float bg_a = deep_s.a;
+    if (w_deep < 0.999) {
+        if (w_mid >= 0.999) {
+            vec4 mid_s = tex_at(pc.mid_tex, src);
+            col = mix(unpremul_lin(mid_s), body, w_deep);
+            bg_a = mix(mid_s.a, deep_s.a, w_deep);
         } else {
-            vec4 c = tex_at(pc.scene_tex, src);
-            col = mix(unpremul_lin(c), body, frost);
-            bg_a = mix(c.a, soft.a, frost);
+            vec3 stage_col;
+            float stage_a;
+            if (w_fine >= 0.999) {
+                vec4 fine_s = tex_at(pc.fine_tex, src);
+                stage_col = unpremul_lin(fine_s);
+                stage_a = fine_s.a;
+            } else {
+                float spread = 0.5 * squeeze + 0.4 * g.look.x * abs(s);
+                if (spread > 0.15) {
+                    vec3 sum = vec3(0.0), wa = vec3(0.0);
+                    for (int i = 0; i < 5; ++i) {
+                        vec4 c = tex_at(pc.scene_tex, src + n2d * (spread * (float(i) - 2.0) * 0.5));
+                        sum += c.rgb * PRISM[i];
+                        wa += c.a * PRISM[i];
+                    }
+                    stage_col = sum / max(wa, vec3(1e-4));
+                    stage_a = wa.g;
+                } else {
+                    vec4 c = tex_at(pc.scene_tex, src);
+                    stage_col = unpremul_lin(c);
+                    stage_a = c.a;
+                }
+                if (w_fine > 0.001) {
+                    vec4 fine_s = tex_at(pc.fine_tex, src);
+                    stage_col = mix(stage_col, unpremul_lin(fine_s), w_fine);
+                    stage_a = mix(stage_a, fine_s.a, w_fine);
+                }
+            }
+            if (w_mid > 0.001) {
+                vec4 mid_s = tex_at(pc.mid_tex, src);
+                stage_col = mix(stage_col, unpremul_lin(mid_s), w_mid);
+                stage_a = mix(stage_a, mid_s.a, w_mid);
+            }
+            col = mix(stage_col, body, w_deep);
+            bg_a = mix(stage_a, deep_s.a, w_deep);
         }
     }
 
-    // Absorption only: smoked transmission plus density that rises with the light underneath
-    float edge = 1.0 - clamp(d / (0.77 * rl), 0.0, 1.0);
+    // Absorption only: smoked transmission plus density that rises smoothly across the full optical bevel
+    float inner_t = smoothstep(0.06 * rl, 0.72 * rl, d);
+    float inner = 1.0 - (1.0 - inner_t) * (1.0 - inner_t);
+    float edge = 1.0 - clamp(d / (0.95 * rl), 0.0, 1.0);
     float path = 1.0 - 0.70 * edge * edge;
     vec3 hue = g.tint.rgb / max(max(g.tint.r, max(g.tint.g, g.tint.b)), 1e-4);
     vec3 trans = pow(mix(vec3(1.0), hue, 0.25) * exp(-0.36 * g.tint.a), vec3(path));
     float glow = mix(dot(body, LUMA), min(body.r, min(body.g, body.b)), 0.5);  // neutral light is absorbed hardest
     col *= trans * pow(1.0 + max(glow - 0.005, 0.0) / 0.0055, -0.78 * path);
-    float body_k = inner * clamp(g.look.z, 0.0, 1.0);
+    float body_k = inner * blur_amt;
     col = max(mix(vec3(dot(col, LUMA)), col, mix(1.0, g.look.y, body_k)), vec3(0.0));
     // Smooth rational soft-shoulder rolloff (avoids hard flat-topped clipping on blurred interior light)
     float luma = dot(col, LUMA);
@@ -202,9 +236,9 @@ void main() {
     col = mix(col, g.tint.rgb, paint);
     float filt_a = mix(1.0 - (1.0 - clamp(bg_a, 0.0, 1.0)) * pow(dot(trans, vec3(0.3333)), 0.45), 1.0, paint);
 
-    // Light touches the rim only. Near side: crisp edge, soft bevel sheen, corner glint. Far side: split caustic.
+    // Light feathers smoothly from the curved rim into the frosted dome without a sharp inner cutoff
     vec3 light = vec3(0.0);
-    float rim = 1.0 - smoothstep(6.0 * ui, 12.0 * ui, d);
+    float rim = 1.0 - smoothstep(min(10.0 * ui, 0.45 * rl), min(22.0 * ui, 0.92 * rl), d);
     if (rim > 0.0) {
         const vec3 WARM = vec3(1.0, 0.985, 0.96);
         float face = dot(n2d, normalize(vec2(-0.55, -0.80)));
@@ -213,21 +247,21 @@ void main() {
         float fall = 0.14 + 0.86 / (1.0 + 1.6 * run * run);
         float line = band(d, 0.72 * ui, 0.56 * ui);
         light = WARM * (0.30 * pow(near, 1.5) * fall * line
-            + 0.055 * near * fall * exp(-d / (3.0 * ui))
+            + 0.045 * near * fall * exp(-d / (4.8 * ui))
             + 0.70 * pow(near, 24.0) * band(d, 1.2 * ui, 0.96 * ui)
             + 0.07 * pow(far, 1.5) * (1.14 - fall) * line
-            + 0.020 * exp(-d / (1.6 * ui)));
-        light += 0.075 * pow(far, 1.3) * (1.20 - fall)
-            * vec3(band(d, 3.8 * ui, 1.7 * ui), band(d, 3.4 * ui, 1.7 * ui), band(d, 3.0 * ui, 1.7 * ui));
+            + 0.015 * exp(-d / (3.0 * ui)));
+        light += 0.055 * pow(far, 1.3) * (1.20 - fall)
+            * vec3(band(d, 3.6 * ui, 2.4 * ui), band(d, 3.2 * ui, 2.4 * ui), band(d, 2.8 * ui, 2.4 * ui));
         vec2 lp = (g.light.xy - v_pos) / (88.0 * ui);
         light += WARM * exp(-dot(lp, lp)) * g.light.z * 0.5 * line;
 
-        // Coloured light just outside the glass (mode glow) is gathered by the lip; near-neutral text light is not
+        // Coloured light just outside the glass (mode glow) is gathered by the lip and feathers softly inward
         vec3 env = unpremul_lin(tex_at(pc.blur_tex, v_pos + n2d * 1.35 * rl));
         float env_mx = max(env.r, max(env.g, env.b));
         float env_sat = (env_mx - min(env.r, min(env.g, env.b))) / max(env_mx, 1e-4);
         env = max(env - 0.005, vec3(0.0)) * smoothstep(0.30, 0.65, env_sat);
-        light = (light * g.look.w + env * exp(-d / (0.20 * rl)) * 1.3) * rim;
+        light = (light * g.look.w + env * exp(-d / (0.30 * rl)) * 1.25) * rim;
     }
 
     // Transmission scales with alpha; reflected light is added on top of it undimmed

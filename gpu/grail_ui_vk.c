@@ -84,12 +84,16 @@ struct gui_vk {
     int headless;
     char device_name[128];
 
-    /* Offscreen targets: linear HDR scene (RGBA16F) + half/quarter/eighth + soft half-res glass frost */
+    /* Offscreen targets: linear HDR scene (RGBA16F) + 5-level Dual-Kawase pyramid + intermediate smooth fine/mid octaves */
     gr_handle scene_tex, scene_view;
     uint32_t scene_slot;
     gr_handle blur_tex[5], blur_view[5];
     uint32_t blur_slot[5];
     uint32_t blur_w[5], blur_h[5];
+    gr_handle blur_fine_tex, blur_fine_view;
+    uint32_t blur_fine_slot;
+    gr_handle blur_mid_tex, blur_mid_view;
+    uint32_t blur_mid_slot;
     gr_handle out_tex, out_view; /* headless only */
     int targets_initialized;
 
@@ -281,6 +285,10 @@ static void retire_targets(gui_vk *r)
         if (r->blur_view[i]) { gr_device_retire(r->device, r->blur_view[i], after); r->blur_view[i] = 0; }
         if (r->blur_tex[i])  { gr_device_retire(r->device, r->blur_tex[i], after);  r->blur_tex[i] = 0; }
     }
+    if (r->blur_fine_view) { gr_device_retire(r->device, r->blur_fine_view, after); r->blur_fine_view = 0; }
+    if (r->blur_fine_tex)  { gr_device_retire(r->device, r->blur_fine_tex, after);  r->blur_fine_tex = 0; }
+    if (r->blur_mid_view)  { gr_device_retire(r->device, r->blur_mid_view, after);  r->blur_mid_view = 0; }
+    if (r->blur_mid_tex)   { gr_device_retire(r->device, r->blur_mid_tex, after);   r->blur_mid_tex = 0; }
     if (r->out_view) { gr_device_retire(r->device, r->out_view, after); r->out_view = 0; }
     if (r->out_tex)  { gr_device_retire(r->device, r->out_tex, after);  r->out_tex = 0; }
     r->targets_initialized = 0;
@@ -319,6 +327,12 @@ static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
         bw = (bw + 1u) / 2u;
         bh = (bh + 1u) / 2u;
     }
+    if (create_rt(r, r->blur_w[0], r->blur_h[0], GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_fine",
+                  &r->blur_fine_tex, &r->blur_fine_view, &r->blur_fine_slot) != 0)
+        return -1;
+    if (create_rt(r, r->blur_w[1], r->blur_h[1], GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_mid",
+                  &r->blur_mid_tex, &r->blur_mid_view, &r->blur_mid_slot) != 0)
+        return -1;
 
     if (r->headless) {
         if (create_rt(r, w, h, GR_FORMAT_R8G8B8A8_UNORM, GR_TEXTURE_USAGE_TRANSFER_SRC, "headless_out",
@@ -1279,8 +1293,11 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     gr_cmd_end_render(cmd);
     barrier_tex(cmd, r->scene_tex, GR_STATE_COLOR_ATTACHMENT, GR_STATE_SHADER_READ);
 
-    /* Pass 2: 5-level Dual-Kawase glass frost (half -> 1/4 -> 1/8 -> 1/16 -> 1/32 -> back to half).
-     * Deep mips (<=1/8 res) run full-frame so wide blur taps never clip against scissor bounds. */
+    /* Pass 2: Multi-octave Dual-Kawase glass frost pyramid:
+     *   - blur_fine_tex (1/2 res, 1/4->1/2 up, σ≈3.8 px) for smooth bezel melt
+     *   - blur_mid_tex  (1/4 res, 1/8->1/4 up, σ≈9.5 px) for continuous shoulder diffusion
+     *   - blur_tex[0]   (1/2 res, 5-level 1/32->1/2 up, σ≈38 px) for silky deep frosted interior
+     * Deep mips (<=1/8 res) and blur_mid run full-frame so wide blur taps never clip against scissor bounds. */
     {
         blur_rect rects[4];
         blur_rect full_rect = { 0.0f, 0.0f, (float)r->width, (float)r->height };
@@ -1291,6 +1308,11 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
                         r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.25f, blur_old, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
                         r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.5f, blur_old, &full_rect, 1u);
+        /* Snapshot intermediate smooth octaves before the deep upsample overwrites blur_tex[0..2]. */
+        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_fine_tex, r->blur_fine_view, r->blur_w[0], r->blur_h[0],
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.0f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_mid_tex, r->blur_mid_view, r->blur_w[1], r->blur_h[1],
+                        r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.25f, blur_old, &full_rect, 1u);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[3], r->blur_view[3], r->blur_w[3], r->blur_h[3],
                         r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.75f, blur_old, &full_rect, 1u);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[4], r->blur_view[4], r->blur_w[4], r->blur_h[4],
@@ -1339,13 +1361,18 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
 
     /* 3b: Liquid Glass panels */
     {
-        struct { float vx, vy; uint32_t buf_idx, base_inst, scene_tex, blur_tex, panel_count, _pad0; } pc;
+        struct {
+            float vx, vy;
+            uint32_t buf_idx, base_inst, scene_tex, fine_tex, mid_tex, blur_tex, panel_count, _pad0;
+        } pc;
         gr_cmd_bind_pipeline(cmd, r->pipe_glass_swap);
         pc.vx = (float)r->width;
         pc.vy = (float)r->height;
         pc.buf_idx = r->glass_slot[slot];
         pc.base_inst = 0;
         pc.scene_tex = r->scene_slot;
+        pc.fine_tex = r->blur_fine_slot;
+        pc.mid_tex = r->blur_mid_slot;
         pc.blur_tex = r->blur_slot[0];
         pc.panel_count = r->glass_count;
         pc._pad0 = 0;
