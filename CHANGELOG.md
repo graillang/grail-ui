@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Tuned `WINDOW_ALPHA` in `ui_glass.grl` from `0.84` to `0.74` so the main window backdrop matches the floating Liquid Glass Sessions card translucency.
 - Replaced the multi-octave bevel blur ramp with a unified 4-level full-frame Dual-Kawase creamy frost (`σ ≈ 18 px`), sleek sculpted bevel, uniform rim-to-center optical absorption, and crisp thin Fresnel rim in `grail_ui_vk.c` and `liquid_glass.frag`.
 - Hardened Android/mobile stability: pinned live HarfBuzz `hb_font_t` handles during `Shaper` eviction (cap raised to 256) with `hb_buffer_reset`, guarded JNI null/exception paths in `grail_android.c`, clamped logical dimensions in `grail_phone.c`, moved dirty atlas uploads ahead of `gr_swapchain_acquire`, and added Vulkan memory-type / submit error checks in `grail_graphics_crossplatform.patch`.
 - Added `gui_wl_clipboard_set_image` across Wayland (with self-paste fast path), macOS Cocoa, Windows Win32, and phone layers.

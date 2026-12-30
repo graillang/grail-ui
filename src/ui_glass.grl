@@ -4,7 +4,7 @@ use ui_motion;
 use ui_paint;
 
 // Centralized surface opacity / translucency tokens — edit here to tune the whole app at once.
-pub const WINDOW_ALPHA: f64 = 0.84;      // Translucent window backdrop canvas (1.0 = opaque)
+pub const WINDOW_ALPHA: f64 = 0.74;      // Translucent window backdrop canvas (1.0 = opaque)
 pub const GLASS_DOCK_TINT: f64 = 0.46;   // Composer dock absorption density (light removed, never added; 0.80+ fades to opaque paint)
 pub const GLASS_SHEET_TINT: f64 = 0.60;  // Header & popover absorption density
 pub const GLASS_DOCK_RIM: f64 = 0.36;    // Composer dock rim light strength
