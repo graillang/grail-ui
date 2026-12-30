@@ -1,6 +1,6 @@
-diff -ruN gfx-stage-a/include/grail/grail_bindless.h gfx-stage-b/include/grail/grail_bindless.h
---- a/include/grail/grail_bindless.h	2026-12-30 05:56:09.225046396 +0000
-+++ b/include/grail/grail_bindless.h	2026-12-30 05:56:09.229223532 +0000
+diff -ruN a/include/grail/grail_bindless.h b/include/grail/grail_bindless.h
+--- a/include/grail/grail_bindless.h	2026-12-16 21:59:22.964402065 +0000
++++ b/include/grail/grail_bindless.h	2026-12-30 14:11:57.702164463 +0000
 @@ -49,6 +49,9 @@
  #ifndef GRAIL_BINDLESS_H
  #define GRAIL_BINDLESS_H
@@ -31,9 +31,9 @@ diff -ruN gfx-stage-a/include/grail/grail_bindless.h gfx-stage-b/include/grail/g
      GR_BINDLESS_CAP_ACCELERATION_STRUCTURES = 1024,
  
      GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
-diff -ruN gfx-stage-a/include/grail/grail_rhi.h gfx-stage-b/include/grail/grail_rhi.h
---- a/include/grail/grail_rhi.h	2026-12-30 05:56:09.225102752 +0000
-+++ b/include/grail/grail_rhi.h	2026-12-30 05:56:09.229276740 +0000
+diff -ruN a/include/grail/grail_rhi.h b/include/grail/grail_rhi.h
+--- a/include/grail/grail_rhi.h	2026-12-22 17:47:35.806001122 +0000
++++ b/include/grail/grail_rhi.h	2026-12-30 14:11:57.702409805 +0000
 @@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -58,9 +58,9 @@ diff -ruN gfx-stage-a/include/grail/grail_rhi.h gfx-stage-b/include/grail/grail_
  } gr_native_surface_kind;
  
  typedef struct gr_native_swapchain_desc {
-diff -ruN gfx-stage-a/src/grail_null.c gfx-stage-b/src/grail_null.c
---- a/src/grail_null.c	2026-12-30 05:56:09.225634152 +0000
-+++ b/src/grail_null.c	2026-12-30 05:56:09.229376186 +0000
+diff -ruN a/src/grail_null.c b/src/grail_null.c
+--- a/src/grail_null.c	2026-12-22 17:47:35.810407934 +0000
++++ b/src/grail_null.c	2026-12-30 14:11:57.702526097 +0000
 @@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -76,9 +76,9 @@ diff -ruN gfx-stage-a/src/grail_null.c gfx-stage-b/src/grail_null.c
          return GR_ERROR_INVALID_ARGUMENT;
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
-diff -ruN gfx-stage-a/src/grail_vk_common.c gfx-stage-b/src/grail_vk_common.c
---- a/src/grail_vk_common.c	2026-12-30 05:56:09.225879624 +0000
-+++ b/src/grail_vk_common.c	2026-12-30 05:56:09.229456777 +0000
+diff -ruN a/src/grail_vk_common.c b/src/grail_vk_common.c
+--- a/src/grail_vk_common.c	2026-12-16 21:59:22.956084012 +0000
++++ b/src/grail_vk_common.c	2026-12-30 14:11:57.702626946 +0000
 @@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
@@ -213,9 +213,9 @@ diff -ruN gfx-stage-a/src/grail_vk_common.c gfx-stage-b/src/grail_vk_common.c
  }
  
  void gr_vk_loader_close(gr_vk_loader *loader)
-diff -ruN gfx-stage-a/src/grail_vk_common.h gfx-stage-b/src/grail_vk_common.h
---- a/src/grail_vk_common.h	2026-12-30 05:56:09.225780809 +0000
-+++ b/src/grail_vk_common.h	2026-12-30 05:56:09.229471829 +0000
+diff -ruN a/src/grail_vk_common.h b/src/grail_vk_common.h
+--- a/src/grail_vk_common.h	2026-12-16 21:59:22.953516076 +0000
++++ b/src/grail_vk_common.h	2026-12-30 14:11:57.702645002 +0000
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -229,9 +229,9 @@ diff -ruN gfx-stage-a/src/grail_vk_common.h gfx-stage-b/src/grail_vk_common.h
  #  if __has_include(<vulkan/vulkan.h>)
  #    define GRAIL_HAVE_VULKAN 1
  #    include <vulkan/vulkan.h>
-diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
---- a/src/grail_vulkan.c	2026-12-30 05:56:09.225984260 +0000
-+++ b/src/grail_vulkan.c	2026-12-30 05:56:09.242607744 +0000
+diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
+--- a/src/grail_vulkan.c	2026-12-22 17:47:35.865238594 +0000
++++ b/src/grail_vulkan.c	2026-12-30 14:11:57.709709479 +0000
 @@ -166,9 +166,21 @@
      PFN_vkCreateComputePipelines create_compute_pipelines;
      PFN_vkCmdDispatch cmd_dispatch;
@@ -385,7 +385,16 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -1552,6 +1619,16 @@
+@@ -1123,6 +1190,8 @@
+     dev->queue_submit = GR_VK_DEVICE_LOAD(dev, vkQueueSubmit);
+     dev->queue_wait_idle = GR_VK_DEVICE_LOAD(dev, vkQueueWaitIdle);
+     dev->wait_semaphores = GR_VK_DEVICE_LOAD(dev, vkWaitSemaphores);
++    if (!dev->wait_semaphores)
++        dev->wait_semaphores = (PFN_vkWaitSemaphores)dev->get_device_proc(dev->device, "vkWaitSemaphoresKHR");
+     dev->create_buffer = GR_VK_DEVICE_LOAD(dev, vkCreateBuffer);
+     dev->destroy_buffer = GR_VK_DEVICE_LOAD(dev, vkDestroyBuffer);
+     dev->get_buffer_requirements = GR_VK_DEVICE_LOAD(dev, vkGetBufferMemoryRequirements);
+@@ -1552,6 +1621,16 @@
          }
          if (dev->device_wait_idle)
              dev->device_wait_idle(dev->device);
@@ -402,7 +411,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
          if (dev->frame_mapped && dev->unmap_memory)
              dev->unmap_memory(dev->device, dev->frame_memory);
          if (dev->frame_buffer && dev->destroy_buffer)
-@@ -3146,7 +3223,8 @@
+@@ -3146,7 +3225,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -412,7 +421,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,9 +3266,12 @@
+@@ -3188,9 +3268,12 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -427,7 +436,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
      {
          VkCompositeAlphaFlagBitsKHR ca = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
          if (swap->alpha_mode == GR_ALPHA_PREMULTIPLIED) {
-@@ -3345,27 +3426,25 @@
+@@ -3345,27 +3428,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -465,7 +474,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3457,66 @@
+@@ -3378,11 +3459,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -537,7 +546,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
          free(swap);
          return GR_ERROR_BACKEND;
      }
-@@ -3571,6 +3705,15 @@
+@@ -3571,6 +3707,15 @@
  
      (void)wait_value;
      result = queue->device->queue_present(queue->queue, &info);
@@ -553,7 +562,28 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
      if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
          return GR_ERROR_NOT_READY;
      if (result != VK_SUCCESS)
-@@ -4005,109 +4148,168 @@
+@@ -3597,7 +3742,7 @@
+     VkSemaphore wait_semaphores[4];
+     VkSemaphore signal_semaphores[2];
+     uint64_t wait_values[4];
+-    uint64_t signal_values[1];
++    uint64_t signal_values[2] = { 0, 0 };
+     VkPipelineStageFlags wait_stages[4];
+     gr_vk_swap *acquired = NULL;
+     uint32_t wait_total;
+@@ -3738,6 +3883,11 @@
+         return GR_ERROR_INVALID_HANDLE;
+     /* A real timeline wait: vkWaitSemaphores on the queue's timeline, which is the mechanism the
+      * ABI exposes instead of binary semaphores. */
++    if (!fence->device->wait_semaphores) {
++        gr_result st = gr_vk_abi_queue_wait_idle(fence->device->graphics_handle);
++        if (out_status) *out_status = st;
++        return st;
++    }
+     memset(&info, 0, sizeof(info));
+     info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
+     info.semaphoreCount = 1;
+@@ -4005,109 +4155,168 @@
      return GR_OK;
  }
  
@@ -669,7 +699,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
 +    dev = texture->device;
 +    if (vk_ensure_upload(dev, bytes) != GR_OK)
 +        return GR_ERROR_BACKEND;
- 
++
 +    memcpy(dev->upload_mapped, rows.data, (size_t)bytes);
 +
 +    dev->reset_command_buffer(dev->upload_cmd, 0);
@@ -677,7 +707,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
 +    begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
 +    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 +    dev->begin_command_buffer(dev->upload_cmd, &begin);
-+
+ 
 +    full_replace = (x == 0 && y == 0 && width == texture->width && height == texture->height);
      memset(&barrier, 0, sizeof(barrier));
      barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -723,7 +753,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
                                VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, NULL, 0, NULL, 1,
                                &barrier);
 -}
--
+ 
 -gr_result gr_vk_abi_texture_write(gr_handle texture_handle, uint32_t mip, uint32_t layer,
 -                                  uint32_t x, uint32_t y, uint32_t width, uint32_t height,
 -                                  gr_span_u8 rows)
@@ -749,7 +779,7 @@ diff -ruN gfx-stage-a/src/grail_vulkan.c gfx-stage-b/src/grail_vulkan.c
 -    if (rows.len < (size_t)bytes)
 -        return GR_ERROR_INVALID_ARGUMENT;
 -    dev = texture->device;
- 
+-
 -    memset(&info, 0, sizeof(info));
 -    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
 -    info.size = bytes;

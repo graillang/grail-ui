@@ -220,13 +220,15 @@ static void read_insets(gui_wl *w, float out[4])
 
 /* The UI's window is what the system leaves free, so the keyboard shrinks it like any resize. */
 static pthread_mutex_t g_inset_mu = PTHREAD_MUTEX_INITIALIZER;
+static float g_pending_inset[4];
+static int g_insets_dirty;
 
 static void apply_pending_insets(gui_wl *w)
 {
     float now[4];
-    if (!__atomic_exchange_n(&w->insets_dirty, 0, __ATOMIC_ACQ_REL)) return;
+    if (!__atomic_exchange_n(&g_insets_dirty, 0, __ATOMIC_ACQ_REL)) return;
     pthread_mutex_lock(&g_inset_mu);
-    memcpy(now, w->pending_inset, sizeof(now));
+    memcpy(now, g_pending_inset, sizeof(now));
     pthread_mutex_unlock(&g_inset_mu);
     if (memcmp(now, w->inset, sizeof(now)) == 0) return;
     memcpy(w->inset, now, sizeof(now));
@@ -237,12 +239,12 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_insets(JNIEnv *env, jclass
 {
     (void)env; (void)c;
     pthread_mutex_lock(&g_inset_mu);
-    phone_window.pending_inset[0] = l;
-    phone_window.pending_inset[1] = t;
-    phone_window.pending_inset[2] = r;
-    phone_window.pending_inset[3] = b;
+    g_pending_inset[0] = l;
+    g_pending_inset[1] = t;
+    g_pending_inset[2] = r;
+    g_pending_inset[3] = b;
     pthread_mutex_unlock(&g_inset_mu);
-    __atomic_store_n(&phone_window.insets_dirty, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_insets_dirty, 1, __ATOMIC_RELEASE);
     phone_wake(&phone_window);
 }
 
@@ -314,7 +316,8 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_key(JNIEnv *env, jclass c,
 
 void phone_wake(gui_wl *w)
 {
-    if (w->platform) ALooper_wake(app_of(w)->looper);
+    struct android_app *app = __atomic_load_n((struct android_app **)&w->platform, __ATOMIC_ACQUIRE);
+    if (app && app->looper) ALooper_wake(app->looper);
 }
 
 void gui_wl_close(gui_wl *w) { ANativeActivity_finish(app_of(w)->activity); }
@@ -659,7 +662,7 @@ void android_main(struct android_app *app)
 {
     keep_stderr(app->activity->internalDataPath);
     memset(&phone_window, 0, sizeof(phone_window));
-    phone_window.platform = app;
+    __atomic_store_n((struct android_app **)&phone_window.platform, app, __ATOMIC_RELEASE);
     phone_window.scale = (float)AConfiguration_getDensity(app->config) / 160.0f;
     if (!(phone_window.scale > 0.0f)) phone_window.scale = 1.0f;
     app->userData = &phone_window;

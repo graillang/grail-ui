@@ -23,8 +23,6 @@ struct gui_wl {
     void *surface;              /* the native window or layer; NULL without one */
     float scale;
     float inset[4];             /* left, top, right, bottom the system covers, in pixels */
-    float pending_inset[4];     /* pushed asynchronously by OS inset listener */
-    int insets_dirty;
     uint32_t generation;        /* counts surfaces */
     int focused, closed, resumed, net_changed, text_input;
     uint64_t bg_ms;

@@ -551,9 +551,12 @@ void gui_vk_destroy(gui_vk *r)
     free(r);
 }
 
+static void wait_prior_frame(gui_vk *r);
+
 int gui_vk_resize(gui_vk *r, uint32_t width, uint32_t height)
 {
     if (!r || width == 0 || height == 0) return -1;
+    wait_prior_frame(r);
     if (!r->headless && r->swapchain) {
         uint32_t sw = width, sh = height, n = 0;
         if (gr_swapchain_recreate(r->swapchain, width, height, r->last_submit) != GR_OK)
@@ -623,9 +626,8 @@ uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t 
 static void wait_prior_frame(gui_vk *r)
 {
     if (r->last_submit > r->waited_submit) {
-        if (r->frame_fence != GR_NULL_HANDLE)
-            gr_fence_wait(r->frame_fence, r->last_submit, UINT64_MAX, NULL);
-        else
+        if (r->frame_fence == GR_NULL_HANDLE ||
+            gr_fence_wait(r->frame_fence, r->last_submit, UINT64_MAX, NULL) != GR_OK)
             gr_queue_wait_idle(r->queue);
         r->waited_submit = r->last_submit;
         gr_device_collect(r->device);
@@ -1393,7 +1395,7 @@ int gui_vk_end_frame(gui_vk *r)
 
     st = gr_queue_present_damaged(r->queue, r->swapchain, img_idx, r->last_submit,
                                   r->damage_count ? r->damage : NULL, r->damage_count,
-                                  &r->last_submit);
+                                  NULL);
     if (st == GR_ERROR_NOT_READY)
         return 1;
     return st == GR_OK ? 0 : -1;
