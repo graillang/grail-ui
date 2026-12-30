@@ -168,21 +168,21 @@ void main() {
 
     // Uniform optical absorption from rim to center (zero solid/opaque center vs bezel split)
     vec3 hue = g.tint.rgb / max(max(g.tint.r, max(g.tint.g, g.tint.b)), 1e-4);
-    vec3 trans = mix(vec3(1.0), hue, 0.20) * exp(-0.34 * g.tint.a);
+    vec3 trans = mix(vec3(1.0), hue, 0.24) * exp(-0.78 * g.tint.a);
     float glow = mix(dot(col, LUMA), min(col.r, min(col.g, col.b)), 0.5);
-    col *= trans * pow(1.0 + max(glow - 0.008, 0.0) / 0.015, -0.34);
+    col *= trans * pow(1.0 + max(glow - 0.004, 0.0) / 0.0065, -0.68);
     col = max(mix(vec3(dot(col, LUMA)), col, mix(1.0, g.look.y, blur_amt)), vec3(0.0));
-    // Gentle uniform soft-shoulder rolloff (consistent across bevel and interior)
+    // Uniform dark-smoked soft-shoulder rolloff (eliminates bright milkiness while preserving chroma)
     float luma = dot(col, LUMA);
     float col_mx = max(col.r, max(col.g, col.b));
     float col_sat = (col_mx - min(col.r, min(col.g, col.b))) / max(col_mx, 1e-4);
-    float cap = mix(0.10, 0.28, smoothstep(0.15, 0.60, col_sat));
+    float cap = mix(0.022, 0.068, smoothstep(0.18, 0.62, col_sat));
     col *= 1.0 / (1.0 + luma / max(cap, 1e-4));
 
     // Near-opaque tints (reduced transparency) are paint, not glass
     float paint = smoothstep(0.80, 0.92, g.tint.a);
     col = mix(col, g.tint.rgb, paint);
-    float filt_a = mix(1.0 - (1.0 - clamp(bg_a, 0.0, 1.0)) * pow(dot(trans, vec3(0.3333)), 0.45), 1.0, paint);
+    float filt_a = mix(1.0 - (1.0 - clamp(bg_a, 0.0, 1.0)) * pow(dot(trans, vec3(0.3333)), 0.90), 1.0, paint);
 
     // Crisp, thin, luminous Fresnel rim highlight (edge glint, zero thick inner band or dark moat)
     vec3 light = vec3(0.0);
