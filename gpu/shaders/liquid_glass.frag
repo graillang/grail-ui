@@ -24,7 +24,7 @@ layout(push_constant) uniform Push {
     uint scene_tex;
     uint blur_tex;     // 3-level Dual-Kawase frost, half resolution
     uint panel_count;
-    uint _pad0;
+    uint soft_tex;     // 1-level ~4 px optical mid-blur, half resolution
 } pc;
 
 layout(location = 0) in vec2 v_pos;
@@ -157,14 +157,25 @@ void main() {
     // Lip: five taps act as minification filter and prism at once (red bends least)
     const vec3 PRISM[5] = vec3[](vec3(0.50, 0.05, 0.0), vec3(0.35, 0.25, 0.05), vec3(0.15, 0.40, 0.15),
                                  vec3(0.0, 0.25, 0.35), vec3(0.0, 0.05, 0.45));
-    float inner = smoothstep(0.18 * rl, 0.50 * rl, d);  // 0 in the lip, 1 behind foreground text
-    float frost = mix(0.05, 1.0, smoothstep(0.16 * rl, 0.62 * rl, d)) * clamp(g.look.z, 0.0, 1.0);
-    vec4 soft = tex_at(pc.blur_tex, src);
-    vec3 body = unpremul_lin(soft);
-    vec3 col = body;
-    float bg_a = soft.a;
-    if (frost < 0.999) {
+    // Continuous 3-stage optical defocus across the full curved bevel: crisp prism -> ~4 px soft -> ~22 px creamy frost
+    float inner = smoothstep(0.04 * rl, 0.94 * rl, d);
+    float defocus = smoothstep(0.0, 0.96 * rl, d) * clamp(g.look.z, 0.0, 1.0);
+    float t_mid = smoothstep(0.02, 0.44, defocus);
+    float t_far = smoothstep(0.24, 0.94, defocus);
+    vec4 far_s = tex_at(pc.blur_tex, src);
+    vec3 far_c = unpremul_lin(far_s);
+    vec3 body = far_c;
+    vec3 col = far_c;
+    float bg_a = far_s.a;
+    if (t_far < 0.999) {
+        vec4 mid_s = tex_at(pc.soft_tex, src);
+        col = mix(unpremul_lin(mid_s), far_c, t_far);
+        bg_a = mix(mid_s.a, far_s.a, t_far);
+    }
+    if (t_mid < 0.999) {
         float spread = 0.5 * squeeze + 0.4 * g.look.x * abs(s);
+        vec3 sharp_c;
+        float sharp_a;
         if (spread > 0.15) {
             vec3 sum = vec3(0.0), wa = vec3(0.0);
             for (int i = 0; i < 5; ++i) {
@@ -172,25 +183,28 @@ void main() {
                 sum += c.rgb * PRISM[i];
                 wa += c.a * PRISM[i];
             }
-            col = mix(sum / max(wa, vec3(1e-4)), body, frost);
-            bg_a = mix(wa.g, soft.a, frost);
+            sharp_c = sum / max(wa, vec3(1e-4));
+            sharp_a = wa.g;
         } else {
             vec4 c = tex_at(pc.scene_tex, src);
-            col = mix(unpremul_lin(c), body, frost);
-            bg_a = mix(c.a, soft.a, frost);
+            sharp_c = unpremul_lin(c);
+            sharp_a = c.a;
         }
+        col = mix(sharp_c, col, t_mid);
+        bg_a = mix(sharp_a, bg_a, t_mid);
     }
 
-    // Absorption only: smoked transmission plus density that rises with the light underneath
-    float edge = 1.0 - clamp(d / (0.77 * rl), 0.0, 1.0);
-    float path = 1.0 - 0.70 * edge * edge;
+    // Absorption only: smoked transmission plus density that rises smoothly across the full bevel
+    float edge = 1.0 - clamp(d / rl, 0.0, 1.0);
+    float path = 1.0 - 0.65 * edge * edge;
     vec3 hue = g.tint.rgb / max(max(g.tint.r, max(g.tint.g, g.tint.b)), 1e-4);
     vec3 trans = pow(mix(vec3(1.0), hue, 0.25) * exp(-0.36 * g.tint.a), vec3(path));
     float glow = mix(dot(body, LUMA), min(body.r, min(body.g, body.b)), 0.5);  // neutral light is absorbed hardest
     col *= trans * pow(1.0 + max(glow - 0.005, 0.0) / 0.0055, -0.78 * path);
     float body_k = inner * clamp(g.look.z, 0.0, 1.0);
     col = max(mix(vec3(dot(col, LUMA)), col, mix(1.0, g.look.y, body_k)), vec3(0.0));
-    float cap = mix(1.0, 0.023, body_k);
+    // Perceptual exponential luminance envelope avoids a hard dark wall at the inner edge of the bevel
+    float cap = pow(0.026, body_k);
     col *= cap / max(cap, dot(col, LUMA));
 
     // Near-opaque tints (reduced transparency) are paint, not glass

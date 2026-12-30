@@ -84,12 +84,12 @@ struct gui_vk {
     int headless;
     char device_name[128];
 
-    /* Offscreen targets: linear HDR scene (RGBA16F) + half/quarter/eighth-res glass frost */
+    /* Offscreen targets: linear HDR scene (RGBA16F) + half/quarter/eighth + soft half-res glass frost */
     gr_handle scene_tex, scene_view;
     uint32_t scene_slot;
-    gr_handle blur_tex[3], blur_view[3];
-    uint32_t blur_slot[3];
-    uint32_t blur_w[3], blur_h[3];
+    gr_handle blur_tex[4], blur_view[4];
+    uint32_t blur_slot[4];
+    uint32_t blur_w[4], blur_h[4];
     gr_handle out_tex, out_view; /* headless only */
     int targets_initialized;
 
@@ -277,7 +277,7 @@ static void retire_targets(gui_vk *r)
     int i;
     if (r->scene_view) { gr_device_retire(r->device, r->scene_view, after); r->scene_view = 0; }
     if (r->scene_tex)  { gr_device_retire(r->device, r->scene_tex, after);  r->scene_tex = 0; }
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < 4; ++i) {
         if (r->blur_view[i]) { gr_device_retire(r->device, r->blur_view[i], after); r->blur_view[i] = 0; }
         if (r->blur_tex[i])  { gr_device_retire(r->device, r->blur_tex[i], after);  r->blur_tex[i] = 0; }
     }
@@ -319,6 +319,11 @@ static int rebuild_targets(gui_vk *r, uint32_t w, uint32_t h)
         bw = (bw + 1u) / 2u;
         bh = (bh + 1u) / 2u;
     }
+    r->blur_w[3] = r->blur_w[0];
+    r->blur_h[3] = r->blur_h[0];
+    if (create_rt(r, r->blur_w[3], r->blur_h[3], GR_FORMAT_R16G16B16A16_FLOAT, 0, "blur_soft",
+                  &r->blur_tex[3], &r->blur_view[3], &r->blur_slot[3]) != 0)
+        return -1;
 
     if (r->headless) {
         if (create_rt(r, w, h, GR_FORMAT_R8G8B8A8_UNORM, GR_TEXTURE_USAGE_TRANSFER_SRC, "headless_out",
@@ -1283,16 +1288,16 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     {
         blur_rect rects[4];
         uint32_t rc = compute_glass_blur_rects(r, rects);
-        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->scene_slot, r->width, r->height, 1.00f, blur_old, rects, rc);
+        run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[3], r->blur_view[3], r->blur_w[3], r->blur_h[3],
+                        r->scene_slot, r->width, r->height, 1.15f, blur_old, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
-                        r->blur_slot[0], r->blur_w[0], r->blur_h[0], 1.25f, blur_old, rects, rc);
+                        r->blur_slot[3], r->blur_w[3], r->blur_h[3], 1.25f, blur_old, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_down, r->blur_tex[2], r->blur_view[2], r->blur_w[2], r->blur_h[2],
                         r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.45f, blur_old, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[1], r->blur_view[1], r->blur_w[1], r->blur_h[1],
                         r->blur_slot[2], r->blur_w[2], r->blur_h[2], 1.25f, GR_STATE_SHADER_READ, rects, rc);
         run_kawase_pass(r, cmd, r->pipe_kawase_up,   r->blur_tex[0], r->blur_view[0], r->blur_w[0], r->blur_h[0],
-                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.15f, GR_STATE_SHADER_READ, rects, rc);
+                        r->blur_slot[1], r->blur_w[1], r->blur_h[1], 1.15f, blur_old, rects, rc);
         r->targets_initialized = 1;
     }
 
@@ -1329,7 +1334,7 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
 
     /* 3b: Liquid Glass panels */
     {
-        struct { float vx, vy; uint32_t buf_idx, base_inst, scene_tex, blur_tex, panel_count, p0; } pc;
+        struct { float vx, vy; uint32_t buf_idx, base_inst, scene_tex, blur_tex, panel_count, soft_tex; } pc;
         gr_cmd_bind_pipeline(cmd, r->pipe_glass_swap);
         pc.vx = (float)r->width;
         pc.vy = (float)r->height;
@@ -1338,7 +1343,7 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
         pc.scene_tex = r->scene_slot;
         pc.blur_tex = r->blur_slot[0];
         pc.panel_count = r->glass_count;
-        pc.p0 = 0;
+        pc.soft_tex = r->blur_slot[3];
         gr_cmd_push_constants(cmd, 0, (gr_span_u8){ (const uint8_t *)&pc, sizeof(pc) });
         memset(&draw, 0, sizeof(draw));
         draw.head.size = sizeof(draw);
