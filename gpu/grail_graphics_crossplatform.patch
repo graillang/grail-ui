@@ -1,6 +1,6 @@
 diff -ruN orig/include/grail/grail_bindless.h new/include/grail/grail_bindless.h
---- a/include/grail/grail_bindless.h	2026-12-27 02:44:39.490982763 +0000
-+++ b/include/grail/grail_bindless.h	2026-12-31 01:53:10.281677364 +0000
+--- orig/include/grail/grail_bindless.h	2026-12-27 02:44:39.490982763 +0000
++++ new/include/grail/grail_bindless.h	2026-12-31 11:32:04.175948983 +0000
 @@ -49,6 +49,9 @@
  #ifndef GRAIL_BINDLESS_H
  #define GRAIL_BINDLESS_H
@@ -32,8 +32,8 @@ diff -ruN orig/include/grail/grail_bindless.h new/include/grail/grail_bindless.h
  
      GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
 diff -ruN orig/include/grail/grail_rhi.h new/include/grail/grail_rhi.h
---- a/include/grail/grail_rhi.h	2026-12-27 02:44:39.490982763 +0000
-+++ b/include/grail/grail_rhi.h	2026-12-31 01:53:10.281790867 +0000
+--- orig/include/grail/grail_rhi.h	2026-12-27 02:44:39.490982763 +0000
++++ new/include/grail/grail_rhi.h	2026-12-31 11:32:04.176029973 +0000
 @@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -59,8 +59,8 @@ diff -ruN orig/include/grail/grail_rhi.h new/include/grail/grail_rhi.h
  
  typedef struct gr_native_swapchain_desc {
 diff -ruN orig/src/grail_null.c new/src/grail_null.c
---- a/src/grail_null.c	2026-12-27 02:44:39.491796019 +0000
-+++ b/src/grail_null.c	2026-12-31 01:53:10.281993672 +0000
+--- orig/src/grail_null.c	2026-12-27 02:44:39.491796019 +0000
++++ new/src/grail_null.c	2026-12-31 11:32:04.176372671 +0000
 @@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -77,8 +77,8 @@ diff -ruN orig/src/grail_null.c new/src/grail_null.c
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
 diff -ruN orig/src/grail_vk_common.c new/src/grail_vk_common.c
---- a/src/grail_vk_common.c	2026-12-27 02:44:39.491796019 +0000
-+++ b/src/grail_vk_common.c	2026-12-31 01:53:10.282199650 +0000
+--- orig/src/grail_vk_common.c	2026-12-27 02:44:39.491796019 +0000
++++ new/src/grail_vk_common.c	2026-12-31 11:32:04.176510323 +0000
 @@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
@@ -214,8 +214,8 @@ diff -ruN orig/src/grail_vk_common.c new/src/grail_vk_common.c
  
  void gr_vk_loader_close(gr_vk_loader *loader)
 diff -ruN orig/src/grail_vk_common.h new/src/grail_vk_common.h
---- a/src/grail_vk_common.h	2026-12-27 02:44:39.491796019 +0000
-+++ b/src/grail_vk_common.h	2026-12-31 01:53:10.282257361 +0000
+--- orig/src/grail_vk_common.h	2026-12-27 02:44:39.491796019 +0000
++++ new/src/grail_vk_common.h	2026-12-31 11:32:04.176530095 +0000
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -230,8 +230,8 @@ diff -ruN orig/src/grail_vk_common.h new/src/grail_vk_common.h
  #    define GRAIL_HAVE_VULKAN 1
  #    include <vulkan/vulkan.h>
 diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
---- a/src/grail_vulkan.c	2026-12-27 02:44:39.491796019 +0000
-+++ b/src/grail_vulkan.c	2026-12-31 01:53:10.292025123 +0000
+--- orig/src/grail_vulkan.c	2026-12-27 02:44:39.491796019 +0000
++++ new/src/grail_vulkan.c	2026-12-31 11:32:04.177699602 +0000
 @@ -166,9 +166,37 @@
      PFN_vkCreateComputePipelines create_compute_pipelines;
      PFN_vkCmdDispatch cmd_dispatch;
@@ -387,7 +387,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          dev->destroy_instance(dev->instance, NULL);
          gr_vk_loader_close(&dev->loader);
          free(dev);
-@@ -980,16 +1065,18 @@
+@@ -980,16 +1065,19 @@
      enable_features.features.samplerAnisotropy = features.features.samplerAnisotropy;
      enable_features.features.shaderInt16 = features.features.shaderInt16;
      enable_features.features.shaderInt64 = features.features.shaderInt64;
@@ -403,6 +403,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
 -    enable12.descriptorBindingStorageImageUpdateAfterBind = VK_TRUE;
 -    enable12.bufferDeviceAddress = VK_TRUE;
 +    enable12.shaderSampledImageArrayNonUniformIndexing = f12.shaderSampledImageArrayNonUniformIndexing;
++    enable12.shaderStorageBufferArrayNonUniformIndexing = f12.shaderStorageBufferArrayNonUniformIndexing;
 +    enable12.shaderStorageImageArrayNonUniformIndexing = f12.shaderStorageImageArrayNonUniformIndexing;
 +    enable12.descriptorBindingStorageBufferUpdateAfterBind = f12.descriptorBindingStorageBufferUpdateAfterBind;
 +    enable12.descriptorBindingStorageImageUpdateAfterBind = f12.descriptorBindingStorageImageUpdateAfterBind;
@@ -412,7 +413,15 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
      /* The MIN/MAX_REDUCE fixed samplers (HZB builds) need min/max filtering. */
-@@ -1029,7 +1116,9 @@
+@@ -997,6 +1085,7 @@
+     dev->filter_minmax = f12.samplerFilterMinmax;
+     enable13.dynamicRendering = VK_TRUE;
+     enable13.synchronization2 = VK_TRUE;
++    enable13.shaderDemoteToHelperInvocation = f13.shaderDemoteToHelperInvocation;
+ 
+     memset(queue_infos, 0, sizeof(queue_infos));
+     queue_infos[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+@@ -1029,7 +1118,9 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
@@ -423,7 +432,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -1123,6 +1212,12 @@
+@@ -1123,6 +1214,12 @@
      dev->queue_submit = GR_VK_DEVICE_LOAD(dev, vkQueueSubmit);
      dev->queue_wait_idle = GR_VK_DEVICE_LOAD(dev, vkQueueWaitIdle);
      dev->wait_semaphores = GR_VK_DEVICE_LOAD(dev, vkWaitSemaphores);
@@ -436,7 +445,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      dev->create_buffer = GR_VK_DEVICE_LOAD(dev, vkCreateBuffer);
      dev->destroy_buffer = GR_VK_DEVICE_LOAD(dev, vkDestroyBuffer);
      dev->get_buffer_requirements = GR_VK_DEVICE_LOAD(dev, vkGetBufferMemoryRequirements);
-@@ -1445,113 +1540,130 @@
+@@ -1445,113 +1542,130 @@
  
      if (dev->device) {
          uint32_t i;
@@ -669,7 +678,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          if (dev->frame_mapped && dev->unmap_memory)
              dev->unmap_memory(dev->device, dev->frame_memory);
          if (dev->frame_buffer && dev->destroy_buffer)
-@@ -1627,7 +1739,11 @@
+@@ -1627,7 +1741,11 @@
      gr_vk_dev *dev = vk_device_of(handle);
      if (!dev)
          return GR_ERROR_INVALID_HANDLE;
@@ -682,7 +691,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
  }
  
  gr_result gr_vk_abi_device_queue(gr_handle handle, gr_queue_kind kind, gr_handle *out_queue)
-@@ -1689,7 +1805,11 @@
+@@ -1689,7 +1807,11 @@
      wait_idle = (PFN_vkQueueWaitIdle)queue->device->get_device_proc(queue->device->device, "vkQueueWaitIdle");
      if (!wait_idle)
          return GR_ERROR_UNSUPPORTED;
@@ -695,7 +704,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
  }
  
  gr_handle gr_vk_abi_device_bindless(gr_handle handle)
-@@ -1714,19 +1834,131 @@
+@@ -1714,19 +1836,131 @@
      return GR_OK;
  }
  
@@ -833,7 +842,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      return GR_OK;
  }
  
-@@ -2325,8 +2557,12 @@
+@@ -2325,8 +2559,12 @@
      memset(&allocate, 0, sizeof(allocate));
      allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
      allocate.allocationSize = requirements.size;
@@ -848,7 +857,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          dev->bind_image_memory(dev->device, texture->image, texture->memory, 0) != VK_SUCCESS) {
          if (texture->memory) dev->free_memory(dev->device, texture->memory, NULL);
          dev->destroy_image(dev->device, texture->image, NULL);
-@@ -2390,10 +2626,13 @@
+@@ -2390,10 +2628,13 @@
      }
      /* The view claims a slot in the sampled-image table and writes it immediately: a resource
       * and its slot are created together, so they cannot disagree. */
@@ -864,7 +873,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          memset(&image_info, 0, sizeof(image_info));
          image_info.imageView = view->view;
          image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-@@ -3146,7 +3385,8 @@
+@@ -3146,7 +3387,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -874,7 +883,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,9 +3428,12 @@
+@@ -3188,9 +3430,12 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -889,7 +898,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      {
          VkCompositeAlphaFlagBitsKHR ca = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
          if (swap->alpha_mode == GR_ALPHA_PREMULTIPLIED) {
-@@ -3219,6 +3462,15 @@
+@@ -3219,6 +3464,15 @@
      info.oldSwapchain = swap->swapchain;
      if (dev->create_swapchain(dev->device, &info, NULL, &swap->swapchain) != VK_SUCCESS)
          return GR_ERROR_BACKEND;
@@ -905,7 +914,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      {
          VkSemaphoreCreateInfo semaphore_info;
          memset(&semaphore_info, 0, sizeof(semaphore_info));
-@@ -3233,19 +3485,6 @@
+@@ -3233,19 +3487,6 @@
                  return GR_ERROR_BACKEND;
          }
      }
@@ -925,7 +934,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      for (i = 0; i < image_total; ++i) {
          VkImageViewCreateInfo view_info;
          swap->images[i] = image_handles[i];
-@@ -3345,27 +3584,25 @@
+@@ -3345,27 +3586,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -963,7 +972,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3615,66 @@
+@@ -3378,11 +3617,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -1035,7 +1044,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          free(swap);
          return GR_ERROR_BACKEND;
      }
-@@ -3484,6 +3776,12 @@
+@@ -3484,6 +3778,12 @@
      dev = swap->device;
      if (dev->device_wait_idle)
          dev->device_wait_idle(dev->device);
@@ -1048,7 +1057,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      old = swap->swapchain;
      for (i = 0; i < swap->image_count; ++i) {
          if (!gr_handle_is_null(swap->view_handles[i])) {
-@@ -3571,6 +3869,15 @@
+@@ -3571,6 +3871,15 @@
  
      (void)wait_value;
      result = queue->device->queue_present(queue->queue, &info);
@@ -1064,7 +1073,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
          return GR_ERROR_NOT_READY;
      if (result != VK_SUCCESS)
-@@ -3594,11 +3901,13 @@
+@@ -3594,11 +3903,13 @@
      gr_vk_dev *dev;
      VkSubmitInfo info;
      VkTimelineSemaphoreSubmitInfo timeline;
@@ -1082,7 +1091,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      gr_vk_swap *acquired = NULL;
      uint32_t wait_total;
      uint32_t signal_total = 1;
-@@ -3680,8 +3989,30 @@
+@@ -3680,8 +3991,30 @@
      }
      timeline.signalSemaphoreValueCount = signal_total;
  
@@ -1114,7 +1123,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
          if (submit_result != VK_SUCCESS) {
              char text[160];
              snprintf(text, sizeof(text),
-@@ -3692,9 +4023,14 @@
+@@ -3692,9 +4025,14 @@
                       (unsigned long long)value);
              vk_log(NULL, text);
              fprintf(stderr, "grail-vk: %s\n", text);
@@ -1129,7 +1138,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      dev->submitted = value;
      queue->submitted = value;
      dev->submit_swap = dev->acquired_swap;
-@@ -3736,8 +4072,46 @@
+@@ -3736,8 +4074,46 @@
      VkResult result;
      if (!fence)
          return GR_ERROR_INVALID_HANDLE;
@@ -1178,7 +1187,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      memset(&info, 0, sizeof(info));
      info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
      info.semaphoreCount = 1;
-@@ -3752,6 +4126,8 @@
+@@ -3752,6 +4128,8 @@
          if (out_status) *out_status = GR_ERROR_BACKEND;
          return GR_ERROR_BACKEND;
      }
@@ -1187,7 +1196,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      fence->value = value;
      if (out_status) *out_status = GR_OK;
      return GR_OK;
-@@ -3776,12 +4152,12 @@
+@@ -3776,12 +4154,12 @@
                                                                   "vkGetPhysicalDeviceMemoryProperties");
      uint32_t i;
      if (!get_memory)
@@ -1202,7 +1211,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
  }
  
  gr_result gr_vk_abi_buffer_create(gr_handle device_handle, const gr_buffer_desc *desc,
-@@ -3837,6 +4213,13 @@
+@@ -3837,6 +4215,13 @@
      allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
      allocate.allocationSize = requirements.size;
      allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits, properties);
@@ -1216,7 +1225,7 @@ diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
      /* A buffer created with SHADER_DEVICE_ADDRESS must have its memory allocated with
       * MEMORY_ALLOCATE_DEVICE_ADDRESS, or the allocation is invalid (validation said so). */
      {
-@@ -4005,109 +4388,174 @@
+@@ -4005,109 +4390,174 @@
      return GR_OK;
  }
  

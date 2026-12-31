@@ -13,7 +13,9 @@
 #include <jni.h>
 #include <math.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
+#include <sys/syscall.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -39,6 +41,113 @@ static int threw(JNIEnv *env)
     if (!(*env)->ExceptionCheck(env)) return 0;
     (*env)->ExceptionClear(env);
     return 1;
+}
+
+/* Converts standard UTF-8 (including 4-byte emoji) to a Java String via UTF-16 NewString,
+ * avoiding JNI NewStringUTF's Modified-UTF-8 abort on supplementary codepoints. */
+static jstring jstring_from_utf8(JNIEnv *env, const char *s, size_t len)
+{
+    jchar *u16;
+    size_t i = 0, out = 0;
+    jstring res;
+    if (!env) return NULL;
+    if (!s || len == 0) return (*env)->NewString(env, (const jchar *)"", 0);
+    u16 = (jchar *)malloc((len * 2u + 1u) * sizeof(jchar));
+    if (!u16) return NULL;
+    while (i < len) {
+        unsigned char c = (unsigned char)s[i];
+        uint32_t cp;
+        if (c < 0x80u) {
+            cp = c;
+            i += 1;
+        } else if ((c & 0xe0u) == 0xc0u && i + 1 < len &&
+                   ((unsigned char)s[i + 1] & 0xc0u) == 0x80u) {
+            cp = ((uint32_t)(c & 0x1fu) << 6) | ((unsigned char)s[i + 1] & 0x3fu);
+            if (cp < 0x80u) cp = 0xfffdu;
+            i += 2;
+        } else if ((c & 0xf0u) == 0xe0u && i + 2 < len &&
+                   ((unsigned char)s[i + 1] & 0xc0u) == 0x80u &&
+                   ((unsigned char)s[i + 2] & 0xc0u) == 0x80u) {
+            cp = ((uint32_t)(c & 0x0fu) << 12) |
+                 ((uint32_t)((unsigned char)s[i + 1] & 0x3fu) << 6) |
+                 ((unsigned char)s[i + 2] & 0x3fu);
+            if (cp < 0x800u || (cp >= 0xd800u && cp <= 0xdfffu)) cp = 0xfffdu;
+            i += 3;
+        } else if ((c & 0xf8u) == 0xf0u && i + 3 < len &&
+                   ((unsigned char)s[i + 1] & 0xc0u) == 0x80u &&
+                   ((unsigned char)s[i + 2] & 0xc0u) == 0x80u &&
+                   ((unsigned char)s[i + 3] & 0xc0u) == 0x80u) {
+            cp = ((uint32_t)(c & 0x07u) << 18) |
+                 ((uint32_t)((unsigned char)s[i + 1] & 0x3fu) << 12) |
+                 ((uint32_t)((unsigned char)s[i + 2] & 0x3fu) << 6) |
+                 ((unsigned char)s[i + 3] & 0x3fu);
+            if (cp < 0x10000u || cp > 0x10ffffu) cp = 0xfffdu;
+            i += 4;
+        } else {
+            cp = 0xfffdu;
+            i += 1;
+        }
+        if (cp <= 0xffffu) {
+            u16[out++] = (jchar)cp;
+        } else {
+            cp -= 0x10000u;
+            u16[out++] = (jchar)(0xd800u | (cp >> 10));
+            u16[out++] = (jchar)(0xdc00u | (cp & 0x3ffu));
+        }
+    }
+    res = (*env)->NewString(env, u16, (jsize)out);
+    free(u16);
+    return res;
+}
+
+/* Android ART relies on its SIGBUS handler for userfaultfd Concurrent Mark-Compact GC and its
+ * SIGSEGV handler for FaultManager checks. The Grail Linux runtime installs raw rt_sigaction
+ * stack-guard handlers (bypassing libsigchain) on startup and thread init; save ART's kernel
+ * dispositions before app_main_v1 and restore them immediately if overwritten. */
+struct grail_k_sigaction {
+    void (*sa_handler_)(int);
+    unsigned long sa_flags;
+    void (*sa_restorer)(void);
+    uint64_t sa_mask;
+};
+
+static struct grail_k_sigaction g_art_sigsegv;
+static struct grail_k_sigaction g_art_sigbus;
+static stack_t g_art_altstack;
+static int g_art_sigsegv_saved;
+static int g_art_sigbus_saved;
+static int g_art_altstack_saved;
+
+static void save_art_signals(void)
+{
+    if (syscall(SYS_rt_sigaction, SIGSEGV, NULL, &g_art_sigsegv, (size_t)8) == 0 &&
+        g_art_sigsegv.sa_handler_ != SIG_DFL && g_art_sigsegv.sa_handler_ != SIG_IGN)
+        g_art_sigsegv_saved = 1;
+    if (syscall(SYS_rt_sigaction, SIGBUS, NULL, &g_art_sigbus, (size_t)8) == 0 &&
+        g_art_sigbus.sa_handler_ != SIG_DFL && g_art_sigbus.sa_handler_ != SIG_IGN)
+        g_art_sigbus_saved = 1;
+    if (sigaltstack(NULL, &g_art_altstack) == 0)
+        g_art_altstack_saved = 1;
+}
+
+static void restore_art_signals(void)
+{
+    struct grail_k_sigaction cur;
+    int restored = 0;
+    if (g_art_sigsegv_saved &&
+        syscall(SYS_rt_sigaction, SIGSEGV, NULL, &cur, (size_t)8) == 0 &&
+        cur.sa_handler_ != g_art_sigsegv.sa_handler_) {
+        syscall(SYS_rt_sigaction, SIGSEGV, &g_art_sigsegv, NULL, (size_t)8);
+        restored = 1;
+    }
+    if (g_art_sigbus_saved &&
+        syscall(SYS_rt_sigaction, SIGBUS, NULL, &cur, (size_t)8) == 0 &&
+        cur.sa_handler_ != g_art_sigbus.sa_handler_) {
+        syscall(SYS_rt_sigaction, SIGBUS, &g_art_sigbus, NULL, (size_t)8);
+        restored = 1;
+    }
+    if (restored && g_art_altstack_saved)
+        sigaltstack(&g_art_altstack, NULL);
 }
 
 static jobject decor_view(JNIEnv *env, jobject activity)
@@ -68,7 +177,7 @@ static uint32_t unicode_of(gui_wl *w, const AInputEvent *in)
     jclass kc;
     jobject key;
     jint ch;
-    if ((*env)->PushLocalFrame(env, 8) != 0) return 0;
+    if (!env || (*env)->PushLocalFrame(env, 8) != 0) return 0;
     kc = (*env)->FindClass(env, "android/view/KeyEvent");
     key = (*env)->NewObject(env, kc, (*env)->GetMethodID(env, kc, "<init>", "(II)V"),
                             (jint)AKEY_EVENT_ACTION_DOWN, (jint)AKeyEvent_getKeyCode(in));
@@ -287,6 +396,7 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_insets(JNIEnv *env, jclass
 void phone_pump(gui_wl *w, int timeout_ms)
 {
     int events, id;
+    restore_art_signals();
     do {
         struct android_poll_source *source = NULL;
         id = ALooper_pollOnce(timeout_ms, NULL, &events, (void **)&source);
@@ -505,7 +615,7 @@ size_t gui_wl_clipboard_get(gui_wl *w, char *out, size_t cap)
     JNIEnv *env = env_of(w);
     size_t n = 0;
     if (cap) out[0] = 0;
-    if ((*env)->PushLocalFrame(env, 16) != 0) return 0;
+    if (!env || (*env)->PushLocalFrame(env, 16) != 0) return 0;
     {
         jobject board = service(env, w, "clipboard"), clip = NULL, item = NULL, text = NULL;
         if (!threw(env) && board)
@@ -532,12 +642,16 @@ int gui_wl_clipboard_set(gui_wl *w, const char *text, size_t len)
     if (!copy) return -1;
     memcpy(copy, text, len);
     copy[len] = 0;
-    if ((*env)->PushLocalFrame(env, 16) == 0) {
-        jobject board = service(env, w, "clipboard"), clip;
+    if (env && (*env)->PushLocalFrame(env, 16) == 0) {
+        jobject board = service(env, w, "clipboard"), clip = NULL;
         jclass cc = (*env)->FindClass(env, "android/content/ClipData");
-        clip = (*env)->CallStaticObjectMethod(env, cc, (*env)->GetStaticMethodID(env, cc, "newPlainText",
-            "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
-            (*env)->NewStringUTF(env, "Borg"), (*env)->NewStringUTF(env, copy));
+        jstring jlabel = (*env)->NewStringUTF(env, "Borg");
+        jstring jtext = jstring_from_utf8(env, copy, len);
+        if (!threw(env) && cc && jlabel && jtext) {
+            clip = (*env)->CallStaticObjectMethod(env, cc, (*env)->GetStaticMethodID(env, cc, "newPlainText",
+                "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;"),
+                jlabel, jtext);
+        }
         if (!threw(env) && board && clip) {
             (*env)->CallVoidMethod(env, board, (*env)->GetMethodID(env, (*env)->GetObjectClass(env, board),
                 "setPrimaryClip", "(Landroid/content/ClipData;)V"), clip);
@@ -554,7 +668,7 @@ size_t gui_wl_take_link(gui_wl *w, char *out, size_t cap)
     JNIEnv *env = env_of(w);
     size_t n = 0;
     if (cap) out[0] = 0;
-    if ((*env)->PushLocalFrame(env, 16) != 0) return 0;
+    if (!env || (*env)->PushLocalFrame(env, 16) != 0) return 0;
     {
         jobject activity = app_of(w)->activity->clazz;
         jclass ac = (*env)->GetObjectClass(env, activity), ic = (*env)->FindClass(env, "android/content/Intent");
@@ -575,12 +689,12 @@ int gui_wl_open_url(gui_wl *w, const char *url)
 {
     JNIEnv *env = env_of(w);
     int ok = -1;
-    if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
+    if (!env || !url || (*env)->PushLocalFrame(env, 16) != 0) return -1;
     {
         jobject activity = app_of(w)->activity->clazz, uri, intent;
         jclass uc = (*env)->FindClass(env, "android/net/Uri"), ic = (*env)->FindClass(env, "android/content/Intent");
         uri = (*env)->CallStaticObjectMethod(env, uc, (*env)->GetStaticMethodID(env, uc, "parse", "(Ljava/lang/String;)Landroid/net/Uri;"),
-            (*env)->NewStringUTF(env, url));
+            jstring_from_utf8(env, url, strlen(url)));
         intent = (*env)->NewObject(env, ic, (*env)->GetMethodID(env, ic, "<init>", "(Ljava/lang/String;Landroid/net/Uri;)V"),
             (*env)->NewStringUTF(env, "android.intent.action.VIEW"), uri);
         if (!threw(env)) {
@@ -599,11 +713,11 @@ int gui_wl_play_media(gui_wl *w, const char *path)
     int ok = -1;
     if (!w || !path || path[0] != '/') return -1;
     env = env_of(w);
-    if ((*env)->PushLocalFrame(env, 4) != 0) return -1;
+    if (!env || (*env)->PushLocalFrame(env, 4) != 0) return -1;
     jobject activity = app_of(w)->activity->clazz;
     jmethodID play = (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity), "playMedia", "(Ljava/lang/String;)Z");
     if (play) {
-        jstring file = (*env)->NewStringUTF(env, path);
+        jstring file = jstring_from_utf8(env, path, strlen(path));
         if (file && (*env)->CallBooleanMethod(env, activity, play, file)) ok = 0;
     }
     if (threw(env)) ok = -1;
@@ -637,14 +751,14 @@ static void keep_stderr(const char *dir)
 void gui_wl_alert(gui_wl *w, const char *title, const char *body, int sound)
 {
     JNIEnv *env = env_of(w);
-    if ((*env)->PushLocalFrame(env, 16) != 0) return;
+    if (!env || (*env)->PushLocalFrame(env, 16) != 0) return;
     {
         jobject activity = app_of(w)->activity->clazz;
         jclass ac = (*env)->GetObjectClass(env, activity);
         jmethodID m = (*env)->GetMethodID(env, ac, "showAlert", "(Ljava/lang/String;Ljava/lang/String;Z)V");
         if (m && !threw(env)) {
-            jstring jt = (*env)->NewStringUTF(env, title ? title : "");
-            jstring jb = (*env)->NewStringUTF(env, body ? body : "");
+            jstring jt = jstring_from_utf8(env, title ? title : "", title ? strlen(title) : 0u);
+            jstring jb = jstring_from_utf8(env, body ? body : "", body ? strlen(body) : 0u);
             (*env)->CallVoidMethod(env, activity, m, jt, jb, sound ? JNI_TRUE : JNI_FALSE);
         }
         threw(env);
@@ -656,7 +770,7 @@ int gui_wl_secret_set(gui_wl *w, const char *key, const uint8_t *data, size_t le
 {
     JNIEnv *env = env_of(w);
     int ok = -1;
-    if (!key || !key[0] || (!data && len > 0)) return -1;
+    if (!env || !key || !key[0] || (!data && len > 0)) return -1;
     if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
     {
         jobject activity = app_of(w)->activity->clazz;
@@ -678,7 +792,7 @@ int gui_wl_secret_get(gui_wl *w, const char *key, uint8_t *out, size_t cap)
 {
     JNIEnv *env = env_of(w);
     int got = -2;
-    if (!key || !key[0] || !out || !cap) return -2;
+    if (!env || !key || !key[0] || !out || !cap) return -2;
     if ((*env)->PushLocalFrame(env, 16) != 0) return -2;
     {
         jobject activity = app_of(w)->activity->clazz;
@@ -708,7 +822,7 @@ int gui_wl_secret_del(gui_wl *w, const char *key)
 {
     JNIEnv *env = env_of(w);
     int ok = -1;
-    if (!key || !key[0]) return -1;
+    if (!env || !key || !key[0]) return -1;
     if ((*env)->PushLocalFrame(env, 16) != 0) return -1;
     {
         jobject activity = app_of(w)->activity->clazz;
@@ -738,7 +852,9 @@ void android_main(struct android_app *app)
     setenv("XDG_CONFIG_HOME", app->activity->internalDataPath, 1);
     setenv("XDG_DATA_HOME", app->activity->internalDataPath, 1);
     setenv("XDG_RUNTIME_DIR", app->activity->internalDataPath, 1);
+    save_art_signals();
     app_main_v1();
+    restore_art_signals();
     ANativeActivity_finish(app->activity);
     while (!app->destroyRequested) phone_pump(&phone_window, -1);
 }

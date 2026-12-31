@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed Android ART `SIGBUS`/`SIGSEGV` process deaths, emoji JNI aborts, and Vulkan shader capability validation (`android/grail_android.c`, `gpu/grail_graphics_crossplatform.patch`):
+  - Saved Android ART's kernel `SIGSEGV` and `SIGBUS` (`userfaultfd` Concurrent Mark-Compact GC) dispositions and `sigaltstack` before entering `app_main_v1`, restoring them in `phone_pump` if overwritten by raw `rt_sigaction` stack-guard setup.
+  - Replaced `NewStringUTF` with UTF-16 `NewString` conversion (`jstring_from_utf8`) for clipboard, alert, URL, and media paths so 4-byte UTF-8 emojis no longer abort ART JNI, and added missing `env` null guards across JNI helpers.
+  - Enabled queried `shaderStorageBufferArrayNonUniformIndexing` and `shaderDemoteToHelperInvocation` features in `gr_vk_abi_device_create`, clearing all Khronos Vulkan Validation errors.
 - Fixed Android typing and mobile GPU crashes across Vulkan, JNI, IME, and HarfBuzz (`grail_graphics_crossplatform.patch`, `grail_ui_vk.c`, `GrailActivity.java`, `grail_android.c`, `grail_phone.c`, `ui_type.grl`):
   - Implemented real deferred resource retirement (`gr_vk_abi_device_retire` / `gr_vk_abi_device_collect`) with bindless sampled-image slot recycling and proper global object-table slot reclamation in `gr_vk_abi_device_destroy`, eliminating ~48 MiB/resize GPU VRAM and handle leaks.
   - Replaced mobile host timeline-semaphore waits (`vkWaitSemaphores`) with a 4-slot `VkFence` submission ring, created `render_finished` semaphores for all actual Android swapchain images after `vkGetSwapchainImagesKHR`, enabled `UPDATE_UNUSED_WHILE_PENDING_BIT`, fixed `vk_find_memory_type` failure checks, and guarded `gui_vk_create_texture`, full-clear atlas tracking, and null `scene_view` fallback in `grail_ui_vk.c`.
