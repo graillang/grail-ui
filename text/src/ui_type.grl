@@ -528,7 +528,7 @@ unsafe fn draw_run(
             if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
                 return None;
             }
-            if outline_only && run.alternate[i] == 2 {
+            if outline_only && run.alternate.len() > 0 && run.alternate[i] == 2 {
                 continue;
             }
             hb_raster_draw_set_transform(
@@ -1219,6 +1219,7 @@ pub struct Shaper {
     last_id: u64 = 0,
     pin0: u64 = 0,
     pin1: u64 = 0,
+    pin2: u64 = 0,
     buf: CPtr = CPtr::null(),
     draw: CPtr = CPtr::null()
 }
@@ -1347,7 +1348,7 @@ impl Shaper {
                 for step in n_fonts {
                     cand := (self.font_next + step) % n_fonts;
                     cid := self.fonts[cand].id;
-                    if cid != self.pin0 && cid != self.pin1 {
+                    if cid != self.pin0 && cid != self.pin1 && cid != self.pin2 {
                         slot = cand;
                         break;
                     }
@@ -1427,7 +1428,7 @@ impl Shaper {
             } else { style };
             Some(font) := unsafe { self.font_for(fallback, alt_style) } else { return Some(base); };
             other.* = font;
-            if face == 1 { self.pin1 = self.last_id; }
+            if face == 1 { self.pin1 = self.last_id; } else if face == 2 { self.pin2 = self.last_id; }
         }
         Some(alt) := unsafe { self.shape_cached(other.*, text, style.tabular, limit, direction, script) } else { return Some(base); };
         if !ascending(&base) || !ascending(&alt) { return Some(base); }
@@ -1497,7 +1498,7 @@ impl Shaper {
                 if x < -limit || x > limit || y < -512 * 64 || y > 512 * 64 {
                     return None;
                 }
-                if outline_only && run.alternate[i] == 2 { continue; }
+                if outline_only && run.alternate.len() > 0 && run.alternate[i] == 2 { continue; }
                 hb_raster_draw_set_transform(
                     draw, unit, 0.0, 0.0, unit,
                     x.f32() * unit + phase.f32() * 0.25,
@@ -1536,7 +1537,7 @@ impl Shaper {
         if text.len() == 0 { return Some(0.0); }
         if text.len() > 4096 || !text.is_utf8() { return None; }
         unsafe {
-            self.pin0 = 0; self.pin1 = 0;
+            self.pin0 = 0; self.pin1 = 0; self.pin2 = 0;
             f := self.font_for(font, style)?;
             self.pin0 = self.last_id;
             mut other := CPtr::null();
@@ -1552,7 +1553,7 @@ impl Shaper {
     pub fn raster_with_fallback(&mut self, font: &[u8], fallback: &[u8], text: &[u8], style: Style, phase: u64 = 0) -> Run? {
         if phase >= 4 { return None; }
         unsafe {
-            self.pin0 = 0; self.pin1 = 0;
+            self.pin0 = 0; self.pin1 = 0; self.pin2 = 0;
             f := self.font_for(font, style)?;
             self.pin0 = self.last_id;
             mut other := CPtr::null();
@@ -1603,7 +1604,7 @@ impl Shaper {
             return []Line();
         }
         unsafe {
-            self.pin0 = 0; self.pin1 = 0;
+            self.pin0 = 0; self.pin1 = 0; self.pin2 = 0;
             f := self.font_for(font, style) ?? return []Line();
             self.pin0 = self.last_id;
             cap := 8192.0.min(2097152.0 / (2.0 * style.px)) - 2.0 * style.px;
@@ -1629,7 +1630,7 @@ impl Shaper {
     ) -> VisualLine? {
         if !valid_line(text, runs) { return None; }
         unsafe {
-            self.pin0 = 0; self.pin1 = 0;
+            self.pin0 = 0; self.pin1 = 0; self.pin2 = 0;
             f := self.font_for(font, style)?;
             self.pin0 = self.last_id;
             mut other := CPtr::null();
@@ -1669,7 +1670,7 @@ impl Shaper {
         if text.len() > 1024 || emoji.len() == 0 { return None; }
         for b in text { if b == 10 || b == 13 { return None; } }
         unsafe {
-            self.pin0 = 0; self.pin1 = 0;
+            self.pin0 = 0; self.pin1 = 0; self.pin2 = 0;
             f := self.font_for(font, style)?;
             self.pin0 = self.last_id;
             mut other := CPtr::null();

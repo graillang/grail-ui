@@ -25,9 +25,11 @@ static struct android_app *app_of(const gui_wl *w) { return w->platform; }
 static JNIEnv *env_of(gui_wl *w)
 {
     JNIEnv *env = NULL;
-    JavaVM *vm = app_of(w)->activity->vm;
+    struct android_app *app = w ? app_of(w) : NULL;
+    JavaVM *vm = (app && app->activity) ? app->activity->vm : NULL;
+    if (!vm) return NULL;
     if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) != JNI_OK)
-        (*vm)->AttachCurrentThread(vm, &env, NULL);
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) return NULL;
     return env;
 }
 
@@ -128,20 +130,21 @@ static int32_t on_input(struct android_app *app, AInputEvent *in)
     if (AInputEvent_getType(in) != AINPUT_EVENT_TYPE_MOTION) return 0;
     {
         int32_t action = AMotionEvent_getAction(in) & AMOTION_EVENT_ACTION_MASK;
-        float x = (AMotionEvent_getX(in, 0) - w->inset[0]) / w->scale;
-        float y = (AMotionEvent_getY(in, 0) - w->inset[1]) / w->scale;
+        float scale = w->scale > 0.0f ? w->scale : 1.0f;
+        float x = (AMotionEvent_getX(in, 0) - w->inset[0]) / scale;
+        float y = (AMotionEvent_getY(in, 0) - w->inset[1]) / scale;
         uint64_t at = (uint64_t)AMotionEvent_getEventTime(in);
         size_t fingers = AMotionEvent_getPointerCount(in), h;
         if (fingers >= 2) {
-            float x2 = (AMotionEvent_getX(in, 1) - w->inset[0]) / w->scale;
-            float y2 = (AMotionEvent_getY(in, 1) - w->inset[1]) / w->scale;
+            float x2 = (AMotionEvent_getX(in, 1) - w->inset[0]) / scale;
+            float y2 = (AMotionEvent_getY(in, 1) - w->inset[1]) / scale;
             int phase = action == AMOTION_EVENT_ACTION_POINTER_DOWN ? (fingers == 2 ? 0 : 1) : action == AMOTION_EVENT_ACTION_MOVE ? 1 : 2;
             phone_pinch(w, (x + x2) / 2.0f, (y + y2) / 2.0f, hypotf(x2 - x, y2 - y), phase);
             return 1;
         }
         for (h = 0; action == AMOTION_EVENT_ACTION_MOVE && h < AMotionEvent_getHistorySize(in); ++h)
-            phone_history(w, (AMotionEvent_getHistoricalX(in, 0, h) - w->inset[0]) / w->scale,
-                          (AMotionEvent_getHistoricalY(in, 0, h) - w->inset[1]) / w->scale,
+            phone_history(w, (AMotionEvent_getHistoricalX(in, 0, h) - w->inset[0]) / scale,
+                          (AMotionEvent_getHistoricalY(in, 0, h) - w->inset[1]) / scale,
                           (uint64_t)AMotionEvent_getHistoricalEventTime(in, h));
         if (action == AMOTION_EVENT_ACTION_DOWN) phone_down(w, x, y, at);
         else if (action == AMOTION_EVENT_ACTION_MOVE) phone_move(w, x, y, at, 0);
@@ -203,7 +206,7 @@ static void read_insets(gui_wl *w, float out[4])
 {
     JNIEnv *env = env_of(w);
     memset(out, 0, 4 * sizeof(float));
-    if (app_of(w)->activity->sdkVersion < 30 || (*env)->PushLocalFrame(env, 16) != 0) return;
+    if (!env || app_of(w)->activity->sdkVersion < 30 || (*env)->PushLocalFrame(env, 24) != 0) return;
     {
         jobject view = decor_view(env, app_of(w)->activity->clazz), insets = NULL, box = NULL;
         jclass vc, type, ic, bc;
@@ -215,20 +218,38 @@ static void read_insets(gui_wl *w, float out[4])
         }
         if (!threw(env) && insets) {
             static const char *const names[4] = { "left", "top", "right", "bottom" };
-            jint mask;
             type = (*env)->FindClass(env, "android/view/WindowInsets$Type");
-            mask = (*env)->CallStaticIntMethod(env, type, (*env)->GetStaticMethodID(env, type, "systemBars", "()I")) |
-                   (*env)->CallStaticIntMethod(env, type, (*env)->GetStaticMethodID(env, type, "displayCutout", "()I")) |
-                   (*env)->CallStaticIntMethod(env, type, (*env)->GetStaticMethodID(env, type, "ime", "()I"));
-            ic = (*env)->GetObjectClass(env, insets);
-            box = (*env)->CallObjectMethod(env, insets,
-                (*env)->GetMethodID(env, ic, "getInsets", "(I)Landroid/graphics/Insets;"), mask);
+            if (!threw(env) && type) {
+                jmethodID m_sys = (*env)->GetStaticMethodID(env, type, "systemBars", "()I");
+                jmethodID m_cut = !threw(env) ? (*env)->GetStaticMethodID(env, type, "displayCutout", "()I") : NULL;
+                jmethodID m_ime = !threw(env) ? (*env)->GetStaticMethodID(env, type, "ime", "()I") : NULL;
+                if (!threw(env) && m_sys && m_cut && m_ime) {
+                    jint mask = (*env)->CallStaticIntMethod(env, type, m_sys) |
+                                (*env)->CallStaticIntMethod(env, type, m_cut) |
+                                (*env)->CallStaticIntMethod(env, type, m_ime);
+                    if (!threw(env)) {
+                        ic = (*env)->GetObjectClass(env, insets);
+                        if (!threw(env) && ic) {
+                            jmethodID m_get = (*env)->GetMethodID(env, ic, "getInsets", "(I)Landroid/graphics/Insets;");
+                            if (!threw(env) && m_get)
+                                box = (*env)->CallObjectMethod(env, insets, m_get, mask);
+                        }
+                    }
+                }
+            }
             if (!threw(env) && box) {
                 bc = (*env)->GetObjectClass(env, box);
-                for (int i = 0; i < 4; ++i)
-                    out[i] = (float)(*env)->GetIntField(env, box, (*env)->GetFieldID(env, bc, names[i], "I"));
+                if (!threw(env) && bc) {
+                    for (int i = 0; i < 4; ++i) {
+                        jfieldID fid = (*env)->GetFieldID(env, bc, names[i], "I");
+                        if (threw(env) || !fid) break;
+                        out[i] = (float)(*env)->GetIntField(env, box, fid);
+                        if (threw(env)) break;
+                    }
+                }
             }
         }
+        threw(env);
     }
     (*env)->PopLocalFrame(env, NULL);
 }
@@ -284,16 +305,27 @@ JNIEXPORT void JNICALL Java_ml_grail_ui_GrailActivity_edit(JNIEnv *env, jclass c
 {
     const jchar *u = text ? (*env)->GetStringChars(env, text, NULL) : NULL;
     jsize n = u ? (*env)->GetStringLength(env, text) : 0;
-    char *out = malloc((size_t)n * 3 + 1);
+    char *out = malloc((size_t)(n > 0 ? n : 0) * 4u + 1u);
     size_t used = 0;
     (void)c;
+    if (backspaces < 0) backspaces = 0;
     for (jsize i = 0; out && i < n; ++i) {
         uint32_t ch = u[i];
         char one[5];
-        if (ch >= 0xd800u && ch < 0xdc00u && i + 1 < n) ch = 0x10000u + ((ch - 0xd800u) << 10) + (u[++i] - 0xdc00u);
+        size_t len;
+        if (ch >= 0xd800u && ch < 0xdc00u) {
+            if (i + 1 < n && u[i + 1] >= 0xdc00u && u[i + 1] <= 0xdfffu) {
+                ch = 0x10000u + ((ch - 0xd800u) << 10) + ((uint32_t)u[++i] - 0xdc00u);
+            } else {
+                ch = 0xfffdu;
+            }
+        } else if (ch >= 0xdc00u && ch <= 0xdfffu) {
+            ch = 0xfffdu;
+        }
         utf8(one, ch);
-        memcpy(out + used, one, strlen(one));
-        used += strlen(one);
+        len = strlen(one);
+        memcpy(out + used, one, len);
+        used += len;
     }
     if (out) {
         out[used] = 0;
@@ -354,13 +386,17 @@ static size_t copy_out(JNIEnv *env, jstring from, char *out, size_t cap)
 static void call_activity(gui_wl *w, const char *name, const char *signature, jboolean value)
 {
     JNIEnv *env = env_of(w);
-    jobject activity = app_of(w)->activity->clazz;
+    jobject activity;
     jclass c;
     jmethodID method;
+    if (!env || !app_of(w) || !app_of(w)->activity || !app_of(w)->activity->clazz) return;
+    activity = app_of(w)->activity->clazz;
     if ((*env)->PushLocalFrame(env, 8) != 0) return;
     c = (*env)->GetObjectClass(env, activity);
-    method = (*env)->GetMethodID(env, c, name, signature);
-    if (!threw(env) && method) (*env)->CallVoidMethod(env, activity, method, value);
+    if (!threw(env) && c) {
+        method = (*env)->GetMethodID(env, c, name, signature);
+        if (!threw(env) && method) (*env)->CallVoidMethod(env, activity, method, value);
+    }
     threw(env);
     (*env)->PopLocalFrame(env, NULL);
 }
@@ -437,16 +473,31 @@ void gui_wl_set_text_input(gui_wl *w, int enabled, int32_t x, int32_t y, int32_t
 /* The clipboard's plain text, and what the system asked the app to open (a scanned pairing code). */
 static jstring string_of(JNIEnv *env, jobject chars)
 {
-    jclass c = (*env)->FindClass(env, "java/lang/Object");
-    return chars ? (*env)->CallObjectMethod(env, chars, (*env)->GetMethodID(env, c, "toString", "()Ljava/lang/String;")) : NULL;
+    jclass c;
+    jmethodID m;
+    if (!env || !chars) return NULL;
+    c = (*env)->FindClass(env, "java/lang/Object");
+    if (threw(env) || !c) return NULL;
+    m = (*env)->GetMethodID(env, c, "toString", "()Ljava/lang/String;");
+    if (threw(env) || !m) return NULL;
+    return (*env)->CallObjectMethod(env, chars, m);
 }
 
 static jobject service(JNIEnv *env, gui_wl *w, const char *name)
 {
-    jobject activity = app_of(w)->activity->clazz;
-    return (*env)->CallObjectMethod(env, activity,
-        (*env)->GetMethodID(env, (*env)->GetObjectClass(env, activity), "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;"),
-        (*env)->NewStringUTF(env, name));
+    jobject activity;
+    jclass c;
+    jmethodID m;
+    jstring s;
+    if (!env || !w || !app_of(w) || !app_of(w)->activity || !app_of(w)->activity->clazz) return NULL;
+    activity = app_of(w)->activity->clazz;
+    c = (*env)->GetObjectClass(env, activity);
+    if (threw(env) || !c) return NULL;
+    m = (*env)->GetMethodID(env, c, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    if (threw(env) || !m) return NULL;
+    s = (*env)->NewStringUTF(env, name);
+    if (threw(env) || !s) return NULL;
+    return (*env)->CallObjectMethod(env, activity, m, s);
 }
 
 size_t gui_wl_clipboard_get(gui_wl *w, char *out, size_t cap)

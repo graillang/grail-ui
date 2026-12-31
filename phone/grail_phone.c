@@ -329,8 +329,8 @@ void phone_edit(gui_wl *w, int backspaces, const char *utf8)
 
 int gui_wl_peek_event(gui_wl *w, gui_wl_event *out)
 {
-    if (take(w, out, 0)) return 1;
-    phone_pump(w, 0);
+    /* Never pump platform lifecycle commands (e.g. APP_CMD_TERM_WINDOW) during a mid-frame peek;
+     * typing events arrive directly into w->queue under queue_lock. */
     return take(w, out, 0);
 }
 

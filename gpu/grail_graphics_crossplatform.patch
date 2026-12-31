@@ -1,6 +1,6 @@
-diff -ruN a/include/grail/grail_bindless.h b/include/grail/grail_bindless.h
---- a/include/grail/grail_bindless.h	2026-12-16 21:59:22.964402065 +0000
-+++ b/include/grail/grail_bindless.h	2026-12-30 21:11:23.380445889 +0000
+diff -ruN orig/include/grail/grail_bindless.h new/include/grail/grail_bindless.h
+--- a/include/grail/grail_bindless.h	2026-12-27 02:44:39.490982763 +0000
++++ b/include/grail/grail_bindless.h	2026-12-31 01:53:10.281677364 +0000
 @@ -49,6 +49,9 @@
  #ifndef GRAIL_BINDLESS_H
  #define GRAIL_BINDLESS_H
@@ -31,9 +31,9 @@ diff -ruN a/include/grail/grail_bindless.h b/include/grail/grail_bindless.h
      GR_BINDLESS_CAP_ACCELERATION_STRUCTURES = 1024,
  
      GR_BINDLESS_MIN_SAMPLED_IMAGES = 4096,
-diff -ruN a/include/grail/grail_rhi.h b/include/grail/grail_rhi.h
---- a/include/grail/grail_rhi.h	2026-12-22 17:47:35.806001122 +0000
-+++ b/include/grail/grail_rhi.h	2026-12-30 21:11:23.380546144 +0000
+diff -ruN orig/include/grail/grail_rhi.h new/include/grail/grail_rhi.h
+--- a/include/grail/grail_rhi.h	2026-12-27 02:44:39.490982763 +0000
++++ b/include/grail/grail_rhi.h	2026-12-31 01:53:10.281790867 +0000
 @@ -50,7 +50,10 @@
      GR_DEVICE_PIPELINE_STATS = 1u << 3, /* log per-pipeline statistics at build time */
      GR_DEVICE_LOW_POWER = 1u << 4,    /* prefer an integrated device */
@@ -58,9 +58,9 @@ diff -ruN a/include/grail/grail_rhi.h b/include/grail/grail_rhi.h
  } gr_native_surface_kind;
  
  typedef struct gr_native_swapchain_desc {
-diff -ruN a/src/grail_null.c b/src/grail_null.c
---- a/src/grail_null.c	2026-12-22 17:47:35.810407934 +0000
-+++ b/src/grail_null.c	2026-12-30 21:11:23.380707928 +0000
+diff -ruN orig/src/grail_null.c new/src/grail_null.c
+--- a/src/grail_null.c	2026-12-27 02:44:39.491796019 +0000
++++ b/src/grail_null.c	2026-12-31 01:53:10.281993672 +0000
 @@ -2201,7 +2201,13 @@
      *out_swapchain = GR_NULL_HANDLE;
      if (desc->head.size != sizeof(gr_native_swapchain_desc))
@@ -76,9 +76,9 @@ diff -ruN a/src/grail_null.c b/src/grail_null.c
          return GR_ERROR_INVALID_ARGUMENT;
      if (desc->alpha_mode > GR_ALPHA_INHERIT || desc->present_mode > GR_PRESENT_FIFO_RELAXED)
          return GR_ERROR_INVALID_ARGUMENT;
-diff -ruN a/src/grail_vk_common.c b/src/grail_vk_common.c
---- a/src/grail_vk_common.c	2026-12-16 21:59:22.956084012 +0000
-+++ b/src/grail_vk_common.c	2026-12-30 21:11:23.380867593 +0000
+diff -ruN orig/src/grail_vk_common.c new/src/grail_vk_common.c
+--- a/src/grail_vk_common.c	2026-12-27 02:44:39.491796019 +0000
++++ b/src/grail_vk_common.c	2026-12-31 01:53:10.282199650 +0000
 @@ -4,18 +4,55 @@
  #include <stdlib.h>
  #include <string.h>
@@ -213,9 +213,9 @@ diff -ruN a/src/grail_vk_common.c b/src/grail_vk_common.c
  }
  
  void gr_vk_loader_close(gr_vk_loader *loader)
-diff -ruN a/src/grail_vk_common.h b/src/grail_vk_common.h
---- a/src/grail_vk_common.h	2026-12-16 21:59:22.953516076 +0000
-+++ b/src/grail_vk_common.h	2026-12-30 21:11:23.380911760 +0000
+diff -ruN orig/src/grail_vk_common.h new/src/grail_vk_common.h
+--- a/src/grail_vk_common.h	2026-12-27 02:44:39.491796019 +0000
++++ b/src/grail_vk_common.h	2026-12-31 01:53:10.282257361 +0000
 @@ -13,8 +13,10 @@
  #include "grail_internal.h"
  #include "../include/grail/grail_backend_vulkan.h"
@@ -229,10 +229,10 @@ diff -ruN a/src/grail_vk_common.h b/src/grail_vk_common.h
  #  if __has_include(<vulkan/vulkan.h>)
  #    define GRAIL_HAVE_VULKAN 1
  #    include <vulkan/vulkan.h>
-diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
---- a/src/grail_vulkan.c	2026-12-22 17:47:35.865238594 +0000
-+++ b/src/grail_vulkan.c	2026-12-30 21:11:23.382979234 +0000
-@@ -166,9 +166,21 @@
+diff -ruN orig/src/grail_vulkan.c new/src/grail_vulkan.c
+--- a/src/grail_vulkan.c	2026-12-27 02:44:39.491796019 +0000
++++ b/src/grail_vulkan.c	2026-12-31 01:53:10.292025123 +0000
+@@ -166,9 +166,37 @@
      PFN_vkCreateComputePipelines create_compute_pipelines;
      PFN_vkCmdDispatch cmd_dispatch;
      int has_incremental_present;
@@ -248,6 +248,22 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 +    PFN_vkDestroyFence destroy_fence;
 +    PFN_vkWaitForFences wait_for_fences;
 +    PFN_vkResetFences reset_fences;
++    VkBool32 update_unused_while_pending;
++    /* Standard VkFence ring for host frame waits (avoids mobile vkWaitSemaphores bugs). */
++    VkFence submit_fences[4];
++    uint64_t submit_fence_values[4];
++    uint32_t submit_fence_next;
++    uint64_t completed_value;
++    /* Deferred retirement list and recycled sampled-image bindless slots. */
++    struct {
++        gr_handle handle;
++        uint64_t after_value;
++    } *retired;
++    uint32_t retired_count;
++    uint32_t retired_cap;
++    uint32_t *sampled_free;
++    uint32_t sampled_free_count;
++    uint32_t sampled_free_cap;
  } gr_vk_dev;
  
 -/* Wayland surface creation ABI without requiring <wayland-client.h>. */
@@ -255,7 +271,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
  typedef struct gr_vk_wayland_surface_create_info {
      VkStructureType sType;
      const void *pNext;
-@@ -179,6 +191,34 @@
+@@ -179,6 +207,34 @@
  typedef VkResult (VKAPI_PTR *gr_pfn_vk_create_wayland_surface)(
      VkInstance, const gr_vk_wayland_surface_create_info *, const VkAllocationCallbacks *, VkSurfaceKHR *);
  
@@ -290,7 +306,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
  typedef struct gr_vk_buffer {
      gr_vk_dev *device;
      VkBuffer buffer;
-@@ -197,6 +237,7 @@
+@@ -197,6 +253,7 @@
      gr_format gr_format;
      uint32_t width, height;
      uint32_t usage;
@@ -298,7 +314,27 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
  } gr_vk_tex;
  
  typedef struct gr_vk_viewobj {
-@@ -648,8 +689,11 @@
+@@ -317,6 +374,8 @@
+ /* ---------------------------------------------------------------------------------------
+  * Bindless pipeline layout
+  * --------------------------------------------------------------------------------------- */
++static uint32_t vk_find_memory_type(gr_vk_dev *dev, uint32_t bits, VkMemoryPropertyFlags want);
++
+ static gr_result vk_create_layout(gr_vk_dev *dev)
+ {
+     VkDescriptorSetLayoutBinding bindings[4];
+@@ -354,7 +413,9 @@
+      * the slots a frame uses are written, and a slot may be updated while a frame in flight
+      * still holds the set. */
+     flags0[0] = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT |
+-                VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT;
++                VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT |
++                (dev->update_unused_while_pending
++                     ? VK_DESCRIPTOR_BINDING_UPDATE_UNUSED_WHILE_PENDING_BIT : 0u);
+     flags0[1] = flags0[0];
+     flags0[2] = flags0[0];
+     flags0[3] = flags0[0];
+@@ -648,8 +709,11 @@
          gr_sampler_desc fixed;
          VkSamplerReductionModeCreateInfo reduce;
          gr_fixed_sampler(i, &fixed);
@@ -311,7 +347,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          if (dev->create_sampler(dev->device, &sampler_info, NULL, &dev->samplers[i]) != VK_SUCCESS)
              return GR_ERROR_BACKEND;
      }
-@@ -821,6 +865,15 @@
+@@ -821,6 +885,15 @@
          } else if (desc->flags & GR_DEVICE_SURFACE_WAYLAND) {
              extensions[extension_count++] = "VK_KHR_surface";
              extensions[extension_count++] = "VK_KHR_wayland_surface";
@@ -327,7 +363,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          }
          if (gr_vk_instance_create(&dev->loader, VK_API_VERSION_1_3, layers, layer_count, extensions,
                                    extension_count, &dev->instance, &api) != GR_OK) {
-@@ -904,10 +957,22 @@
+@@ -904,10 +977,22 @@
      dev->physical = devices[chosen];
      get_properties(dev->physical, &properties);
      dev->required_missing = gr_vk_evaluate_required(&dev->loader, dev->instance, dev->physical, &properties);
@@ -351,7 +387,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          dev->destroy_instance(dev->instance, NULL);
          gr_vk_loader_close(&dev->loader);
          free(dev);
-@@ -980,16 +1045,16 @@
+@@ -980,16 +1065,18 @@
      enable_features.features.samplerAnisotropy = features.features.samplerAnisotropy;
      enable_features.features.shaderInt16 = features.features.shaderInt16;
      enable_features.features.shaderInt64 = features.features.shaderInt64;
@@ -370,11 +406,13 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 +    enable12.shaderStorageImageArrayNonUniformIndexing = f12.shaderStorageImageArrayNonUniformIndexing;
 +    enable12.descriptorBindingStorageBufferUpdateAfterBind = f12.descriptorBindingStorageBufferUpdateAfterBind;
 +    enable12.descriptorBindingStorageImageUpdateAfterBind = f12.descriptorBindingStorageImageUpdateAfterBind;
++    enable12.descriptorBindingUpdateUnusedWhilePending = f12.descriptorBindingUpdateUnusedWhilePending;
++    dev->update_unused_while_pending = f12.descriptorBindingUpdateUnusedWhilePending;
 +    enable12.bufferDeviceAddress = f12.bufferDeviceAddress;
      enable12.timelineSemaphore = VK_TRUE;
      enable12.scalarBlockLayout = VK_TRUE;
      /* The MIN/MAX_REDUCE fixed samplers (HZB builds) need min/max filtering. */
-@@ -1029,7 +1094,9 @@
+@@ -1029,7 +1116,9 @@
      /* A swapchain needs VK_KHR_swapchain enabled on the device, or vkCreateSwapchainKHR does not
       * even resolve — which is how this was found: every surface function returned NULL and the
       * swapchain reported UNSUPPORTED with no further explanation. */
@@ -385,19 +423,239 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          PFN_vkEnumerateDeviceExtensionProperties enumerate_ext =
              (PFN_vkEnumerateDeviceExtensionProperties)dev->loader.gipa(dev->instance, "vkEnumerateDeviceExtensionProperties");
          uint32_t ext_count = 0, k;
-@@ -1123,6 +1190,8 @@
+@@ -1123,6 +1212,12 @@
      dev->queue_submit = GR_VK_DEVICE_LOAD(dev, vkQueueSubmit);
      dev->queue_wait_idle = GR_VK_DEVICE_LOAD(dev, vkQueueWaitIdle);
      dev->wait_semaphores = GR_VK_DEVICE_LOAD(dev, vkWaitSemaphores);
 +    if (!dev->wait_semaphores)
 +        dev->wait_semaphores = (PFN_vkWaitSemaphores)dev->get_device_proc(dev->device, "vkWaitSemaphoresKHR");
++    dev->create_fence = GR_VK_DEVICE_LOAD(dev, vkCreateFence);
++    dev->destroy_fence = GR_VK_DEVICE_LOAD(dev, vkDestroyFence);
++    dev->wait_for_fences = GR_VK_DEVICE_LOAD(dev, vkWaitForFences);
++    dev->reset_fences = GR_VK_DEVICE_LOAD(dev, vkResetFences);
      dev->create_buffer = GR_VK_DEVICE_LOAD(dev, vkCreateBuffer);
      dev->destroy_buffer = GR_VK_DEVICE_LOAD(dev, vkDestroyBuffer);
      dev->get_buffer_requirements = GR_VK_DEVICE_LOAD(dev, vkGetBufferMemoryRequirements);
-@@ -1552,6 +1621,16 @@
+@@ -1445,113 +1540,130 @@
+ 
+     if (dev->device) {
+         uint32_t i;
+-        /* Sweep what the caller left behind: shaders, pipelines, command buffers and pools,
+-         * fences. Every one of these structs has `device` as its first member, so the owning
+-         * backend is identifiable from the table alone. Without this the driver reports leaked
+-         * child objects at vkDestroyDevice — which validation caught as device-05137, after the
+-         * in-process counters had already been read. */
++        if (dev->device_wait_idle)
++            dev->device_wait_idle(dev->device);
++        free(dev->retired);
++        dev->retired = NULL;
++        dev->retired_count = 0;
++        dev->retired_cap = 0;
++        free(dev->sampled_free);
++        dev->sampled_free = NULL;
++        dev->sampled_free_count = 0;
++        dev->sampled_free_cap = 0;
++        /* Sweep what the caller left behind: views first, then backing images and all other
++         * objects, returning every slot to the global object table free list. */
+         {
+             gr_object_table *table = gr_objects();
+-            uint32_t slot;
+-            for (slot = 0; slot < GR_OBJECT_MAX; ++slot) {
+-                void *object = table->slots[slot].object;
+-                uint32_t type = table->slots[slot].type;
+-                if (!table->slots[slot].live || !object)
+-                    continue;
+-                if (*(gr_vk_dev **)object != dev)
+-                    continue;
+-                switch ((gr_handle_type)type) {
+-                case GR_HANDLE_SHADER: {
+-                    gr_vk_shader *shader = (gr_vk_shader *)object;
+-                    if (shader->module && dev->destroy_shader_module)
+-                        dev->destroy_shader_module(dev->device, shader->module, NULL);
+-                    free(shader->name);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(shader);
+-                    break;
+-                }
+-                case GR_HANDLE_PIPELINE: {
+-                    gr_vk_pipeline *pipeline = (gr_vk_pipeline *)object;
+-                    if (pipeline->pipeline && dev->destroy_pipeline)
+-                        dev->destroy_pipeline(dev->device, pipeline->pipeline, NULL);
+-                    free(pipeline->name);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(pipeline);
+-                    break;
+-                }
+-                case GR_HANDLE_CMD_BUFFER: {
+-                    gr_vk_cmdbuf *cmd = (gr_vk_cmdbuf *)object;
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(cmd);
+-                    break;
+-                }
+-                case GR_HANDLE_CMD_POOL: {
+-                    gr_vk_cmdpool *pool = (gr_vk_cmdpool *)object;
+-                    if (pool->pool && dev->destroy_command_pool)
+-                        dev->destroy_command_pool(dev->device, pool->pool, NULL);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(pool);
+-                    break;
+-                }
+-                case GR_HANDLE_BUFFER: {
+-                    gr_vk_buffer *buffer = (gr_vk_buffer *)object;
+-                    if (buffer->mapped && dev->unmap_memory)
+-                        dev->unmap_memory(dev->device, buffer->memory);
+-                    if (buffer->buffer && dev->destroy_buffer)
+-                        dev->destroy_buffer(dev->device, buffer->buffer, NULL);
+-                    if (buffer->memory && dev->free_memory)
+-                        dev->free_memory(dev->device, buffer->memory, NULL);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(buffer);
+-                    break;
+-                }
+-                case GR_HANDLE_TEXTURE: {
+-                    gr_vk_tex *texture = (gr_vk_tex *)object;
+-                    if (texture->image && dev->destroy_image)
+-                        dev->destroy_image(dev->device, texture->image, NULL);
+-                    if (texture->memory && dev->free_memory)
+-                        dev->free_memory(dev->device, texture->memory, NULL);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(texture);
+-                    break;
+-                }
+-                case GR_HANDLE_TEXTURE_VIEW: {
+-                    gr_vk_viewobj *view = (gr_vk_viewobj *)object;
+-                    if (view->view && dev->destroy_image_view)
+-                        dev->destroy_image_view(dev->device, view->view, NULL);
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(view);
+-                    break;
+-                }
+-                case GR_HANDLE_FENCE: {
+-                    gr_vk_fence_obj *fence = (gr_vk_fence_obj *)object;
+-                    table->slots[slot].live = 0;
+-                    table->slots[slot].object = NULL;
+-                    table->slots[slot].type = GR_HANDLE_NONE;
+-                    free(fence);
+-                    break;
+-                }
+-                default:
+-                    break;
++            uint32_t pass, slot;
++            for (pass = 0; pass < 2u; ++pass) {
++                for (slot = 0; slot < GR_OBJECT_MAX; ++slot) {
++                    void *object = table->slots[slot].object;
++                    uint32_t type = table->slots[slot].type;
++                    gr_handle h;
++                    if (!table->slots[slot].live || !object)
++                        continue;
++                    if (*(gr_vk_dev **)object != dev)
++                        continue;
++                    if (pass == 0 && type != GR_HANDLE_TEXTURE_VIEW)
++                        continue;
++                    if (pass == 1 && type == GR_HANDLE_TEXTURE_VIEW)
++                        continue;
++                    h = gr_handle_make(slot, table->slots[slot].generation, type);
++                    switch ((gr_handle_type)type) {
++                    case GR_HANDLE_SHADER: {
++                        gr_vk_shader *shader = (gr_vk_shader *)gr_object_remove(table, h, type);
++                        if (shader) {
++                            if (shader->module && dev->destroy_shader_module)
++                                dev->destroy_shader_module(dev->device, shader->module, NULL);
++                            free(shader->name);
++                            free(shader);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_PIPELINE: {
++                        gr_vk_pipeline *pipeline = (gr_vk_pipeline *)gr_object_remove(table, h, type);
++                        if (pipeline) {
++                            if (pipeline->pipeline && dev->destroy_pipeline)
++                                dev->destroy_pipeline(dev->device, pipeline->pipeline, NULL);
++                            free(pipeline->name);
++                            free(pipeline);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_CMD_BUFFER: {
++                        gr_vk_cmdbuf *cmd = (gr_vk_cmdbuf *)gr_object_remove(table, h, type);
++                        free(cmd);
++                        break;
++                    }
++                    case GR_HANDLE_CMD_POOL: {
++                        gr_vk_cmdpool *pool = (gr_vk_cmdpool *)gr_object_remove(table, h, type);
++                        if (pool) {
++                            if (pool->pool && dev->destroy_command_pool)
++                                dev->destroy_command_pool(dev->device, pool->pool, NULL);
++                            free(pool);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_BUFFER: {
++                        gr_vk_buffer *buffer = (gr_vk_buffer *)gr_object_remove(table, h, type);
++                        if (buffer) {
++                            if (buffer->mapped && dev->unmap_memory)
++                                dev->unmap_memory(dev->device, buffer->memory);
++                            if (buffer->buffer && dev->destroy_buffer)
++                                dev->destroy_buffer(dev->device, buffer->buffer, NULL);
++                            if (buffer->memory && dev->free_memory)
++                                dev->free_memory(dev->device, buffer->memory, NULL);
++                            free(buffer);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_TEXTURE: {
++                        gr_vk_tex *texture = (gr_vk_tex *)gr_object_remove(table, h, type);
++                        if (texture) {
++                            if (texture->image && dev->destroy_image)
++                                dev->destroy_image(dev->device, texture->image, NULL);
++                            if (texture->memory && dev->free_memory)
++                                dev->free_memory(dev->device, texture->memory, NULL);
++                            free(texture);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_TEXTURE_VIEW: {
++                        gr_vk_viewobj *view = (gr_vk_viewobj *)gr_object_remove(table, h, type);
++                        if (view) {
++                            if (view->view && dev->destroy_image_view)
++                                dev->destroy_image_view(dev->device, view->view, NULL);
++                            free(view);
++                        }
++                        break;
++                    }
++                    case GR_HANDLE_FENCE: {
++                        gr_vk_fence_obj *fence = (gr_vk_fence_obj *)gr_object_remove(table, h, type);
++                        free(fence);
++                        break;
++                    }
++                    default:
++                        break;
++                    }
+                 }
+             }
          }
-         if (dev->device_wait_idle)
-             dev->device_wait_idle(dev->device);
+-        if (dev->device_wait_idle)
+-            dev->device_wait_idle(dev->device);
++        for (i = 0; i < 4u; ++i) {
++            if (dev->submit_fences[i] && dev->destroy_fence)
++                dev->destroy_fence(dev->device, dev->submit_fences[i], NULL);
++            dev->submit_fences[i] = VK_NULL_HANDLE;
++            dev->submit_fence_values[i] = 0;
++        }
 +        if (dev->upload_mapped && dev->unmap_memory)
 +            dev->unmap_memory(dev->device, dev->upload_mem);
 +        if (dev->upload_buf && dev->destroy_buffer)
@@ -411,7 +669,202 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          if (dev->frame_mapped && dev->unmap_memory)
              dev->unmap_memory(dev->device, dev->frame_memory);
          if (dev->frame_buffer && dev->destroy_buffer)
-@@ -3146,7 +3225,8 @@
+@@ -1627,7 +1739,11 @@
+     gr_vk_dev *dev = vk_device_of(handle);
+     if (!dev)
+         return GR_ERROR_INVALID_HANDLE;
+-    return dev->device_wait_idle(dev->device) == VK_SUCCESS ? GR_OK : GR_ERROR_BACKEND;
++    if (dev->device_wait_idle(dev->device) != VK_SUCCESS)
++        return GR_ERROR_BACKEND;
++    if (dev->submitted > dev->completed_value)
++        dev->completed_value = dev->submitted;
++    return GR_OK;
+ }
+ 
+ gr_result gr_vk_abi_device_queue(gr_handle handle, gr_queue_kind kind, gr_handle *out_queue)
+@@ -1689,7 +1805,11 @@
+     wait_idle = (PFN_vkQueueWaitIdle)queue->device->get_device_proc(queue->device->device, "vkQueueWaitIdle");
+     if (!wait_idle)
+         return GR_ERROR_UNSUPPORTED;
+-    return wait_idle(queue->queue) == VK_SUCCESS ? GR_OK : GR_ERROR_BACKEND;
++    if (wait_idle(queue->queue) != VK_SUCCESS)
++        return GR_ERROR_BACKEND;
++    if (queue->device && queue->submitted > queue->device->completed_value)
++        queue->device->completed_value = queue->submitted;
++    return GR_OK;
+ }
+ 
+ gr_handle gr_vk_abi_device_bindless(gr_handle handle)
+@@ -1714,19 +1834,131 @@
+     return GR_OK;
+ }
+ 
++static void vk_destroy_retired_handle(gr_vk_dev *dev, gr_handle handle, int views_only)
++{
++    uint32_t tag = gr_handle_tag(handle);
++    void *obj;
++    if (views_only && tag != GR_HANDLE_TEXTURE_VIEW)
++        return;
++    if (!views_only && tag == GR_HANDLE_TEXTURE_VIEW)
++        return;
++    obj = gr_object_lookup(gr_objects(), handle, tag, NULL);
++    if (!obj || *(gr_vk_dev **)obj != dev)
++        return;
++    obj = gr_object_remove(gr_objects(), handle, tag);
++    if (!obj)
++        return;
++    switch ((gr_handle_type)tag) {
++    case GR_HANDLE_TEXTURE_VIEW: {
++        gr_vk_viewobj *view = (gr_vk_viewobj *)obj;
++        if (view->sampled_index != GR_BINDLESS_INDEX_NONE) {
++            if (dev->sampled_free_count == dev->sampled_free_cap) {
++                uint32_t ncap = dev->sampled_free_cap ? dev->sampled_free_cap * 2u : 32u;
++                uint32_t *next = (uint32_t *)realloc(dev->sampled_free, (size_t)ncap * sizeof(*next));
++                if (next) {
++                    dev->sampled_free = next;
++                    dev->sampled_free_cap = ncap;
++                }
++            }
++            if (dev->sampled_free_count < dev->sampled_free_cap)
++                dev->sampled_free[dev->sampled_free_count++] = view->sampled_index;
++        }
++        if (view->view && dev->destroy_image_view)
++            dev->destroy_image_view(dev->device, view->view, NULL);
++        free(view);
++        break;
++    }
++    case GR_HANDLE_TEXTURE: {
++        gr_vk_tex *texture = (gr_vk_tex *)obj;
++        if (texture->image && dev->destroy_image)
++            dev->destroy_image(dev->device, texture->image, NULL);
++        if (texture->memory && dev->free_memory)
++            dev->free_memory(dev->device, texture->memory, NULL);
++        free(texture);
++        break;
++    }
++    case GR_HANDLE_BUFFER: {
++        gr_vk_buffer *buffer = (gr_vk_buffer *)obj;
++        if (buffer->mapped && dev->unmap_memory)
++            dev->unmap_memory(dev->device, buffer->memory);
++        if (buffer->buffer && dev->destroy_buffer)
++            dev->destroy_buffer(dev->device, buffer->buffer, NULL);
++        if (buffer->memory && dev->free_memory)
++            dev->free_memory(dev->device, buffer->memory, NULL);
++        free(buffer);
++        break;
++    }
++    case GR_HANDLE_SHADER: {
++        gr_vk_shader *shader = (gr_vk_shader *)obj;
++        if (shader->module && dev->destroy_shader_module)
++            dev->destroy_shader_module(dev->device, shader->module, NULL);
++        free(shader->name);
++        free(shader);
++        break;
++    }
++    case GR_HANDLE_PIPELINE: {
++        gr_vk_pipeline *pipeline = (gr_vk_pipeline *)obj;
++        if (pipeline->pipeline && dev->destroy_pipeline)
++            dev->destroy_pipeline(dev->device, pipeline->pipeline, NULL);
++        free(pipeline->name);
++        free(pipeline);
++        break;
++    }
++    case GR_HANDLE_FENCE:
++        free(obj);
++        break;
++    default:
++        break;
++    }
++}
++
+ gr_result gr_vk_abi_device_retire(gr_handle device, gr_handle object, uint64_t after_value)
+ {
+-    (void)device;
+-    (void)after_value;
+-    /* Objects are freed at collect; this increment's only objects are shaders and pipelines,
+-     * which the smoke test destroys explicitly. Recording the intent is enough for now. */
+-    (void)object;
++    gr_vk_dev *dev = vk_device_of(device);
++    uint32_t i;
++    if (!dev)
++        return GR_ERROR_INVALID_HANDLE;
++    if (gr_handle_is_null(object))
++        return GR_OK;
++    for (i = 0; i < dev->retired_count; ++i) {
++        if (dev->retired[i].handle == object) {
++            if (after_value > dev->retired[i].after_value)
++                dev->retired[i].after_value = after_value;
++            return GR_OK;
++        }
++    }
++    if (dev->retired_count == dev->retired_cap) {
++        uint32_t ncap = dev->retired_cap ? dev->retired_cap * 2u : 32u;
++        void *next = realloc(dev->retired, (size_t)ncap * sizeof(*dev->retired));
++        if (!next)
++            return GR_ERROR_OUT_OF_MEMORY;
++        dev->retired = next;
++        dev->retired_cap = ncap;
++    }
++    dev->retired[dev->retired_count].handle = object;
++    dev->retired[dev->retired_count].after_value = after_value;
++    dev->retired_count++;
+     return GR_OK;
+ }
+ 
+ gr_result gr_vk_abi_device_collect(gr_handle device)
+ {
+-    (void)device;
++    gr_vk_dev *dev = vk_device_of(device);
++    uint32_t i, keep = 0;
++    if (!dev)
++        return GR_ERROR_INVALID_HANDLE;
++    for (i = 0; i < dev->retired_count; ++i) {
++        if (dev->retired[i].after_value <= dev->completed_value)
++            vk_destroy_retired_handle(dev, dev->retired[i].handle, 1);
++    }
++    for (i = 0; i < dev->retired_count; ++i) {
++        if (dev->retired[i].after_value <= dev->completed_value) {
++            vk_destroy_retired_handle(dev, dev->retired[i].handle, 0);
++        } else {
++            dev->retired[keep++] = dev->retired[i];
++        }
++    }
++    dev->retired_count = keep;
+     return GR_OK;
+ }
+ 
+@@ -2325,8 +2557,12 @@
+     memset(&allocate, 0, sizeof(allocate));
+     allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+     allocate.allocationSize = requirements.size;
+-    allocate.memoryTypeIndex = dev->memory_type_bits;
+-    if (dev->allocate_memory(dev->device, &allocate, NULL, &texture->memory) != VK_SUCCESS ||
++    allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits,
++                                                   VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
++    if (allocate.memoryTypeIndex == UINT32_MAX)
++        allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits, 0);
++    if (allocate.memoryTypeIndex == UINT32_MAX ||
++        dev->allocate_memory(dev->device, &allocate, NULL, &texture->memory) != VK_SUCCESS ||
+         dev->bind_image_memory(dev->device, texture->image, texture->memory, 0) != VK_SUCCESS) {
+         if (texture->memory) dev->free_memory(dev->device, texture->memory, NULL);
+         dev->destroy_image(dev->device, texture->image, NULL);
+@@ -2390,10 +2626,13 @@
+     }
+     /* The view claims a slot in the sampled-image table and writes it immediately: a resource
+      * and its slot are created together, so they cannot disagree. */
+-    if ((texture->usage & GR_TEXTURE_USAGE_SAMPLED) && dev->sampled_next < GR_BINDLESS_CAP_SAMPLED_IMAGES) {
++    if ((texture->usage & GR_TEXTURE_USAGE_SAMPLED) &&
++        (dev->sampled_free_count > 0 || dev->sampled_next < GR_BINDLESS_CAP_SAMPLED_IMAGES)) {
+         VkDescriptorImageInfo image_info;
+         VkWriteDescriptorSet write;
+-        view->sampled_index = dev->sampled_next++;
++        view->sampled_index = dev->sampled_free_count > 0
++            ? dev->sampled_free[--dev->sampled_free_count]
++            : dev->sampled_next++;
+         memset(&image_info, 0, sizeof(image_info));
+         image_info.imageView = view->view;
+         image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+@@ -3146,7 +3385,8 @@
  
      /* Format: the requested one when the surface offers it, else the first UNORM 8-bit one, else
       * whatever is first. */
@@ -421,7 +874,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          format_count == 0)
          return GR_ERROR_BACKEND;
      if (format_count > 32u) format_count = 32u;
-@@ -3188,9 +3268,12 @@
+@@ -3188,9 +3428,12 @@
      info.imageExtent = extent;
      info.imageArrayLayers = 1;
      /* COLOR_ATTACHMENT because the graph renders into it; TRANSFER_SRC so a test can read it. */
@@ -436,7 +889,43 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
      {
          VkCompositeAlphaFlagBitsKHR ca = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
          if (swap->alpha_mode == GR_ALPHA_PREMULTIPLIED) {
-@@ -3345,27 +3428,25 @@
+@@ -3219,6 +3462,15 @@
+     info.oldSwapchain = swap->swapchain;
+     if (dev->create_swapchain(dev->device, &info, NULL, &swap->swapchain) != VK_SUCCESS)
+         return GR_ERROR_BACKEND;
++    swap->format = info.imageFormat;
++    swap->colorspace = info.imageColorSpace;
++    swap->width = extent.width;
++    swap->height = extent.height;
++
++    if (dev->get_swapchain_images(dev->device, swap->swapchain, &image_total, image_handles) != VK_SUCCESS)
++        return GR_ERROR_BACKEND;
++    if (image_total > 8u) image_total = 8u;
++    swap->image_count = image_total;
+     {
+         VkSemaphoreCreateInfo semaphore_info;
+         memset(&semaphore_info, 0, sizeof(semaphore_info));
+@@ -3233,19 +3485,6 @@
+                 return GR_ERROR_BACKEND;
+         }
+     }
+-
+-    swap->format = info.imageFormat;
+-    swap->colorspace = info.imageColorSpace;
+-    swap->width = extent.width;
+-    swap->height = extent.height;
+-
+-    if (dev->get_swapchain_images(dev->device, swap->swapchain, &image_total, image_handles) != VK_SUCCESS)
+-        return GR_ERROR_BACKEND;
+-    if (image_total > 8u) image_total = 8u;
+-    swap->image_count = image_total;
+-    if (swap->render_finished[0] == VK_NULL_HANDLE) {
+-        /* image_count is known by now; the semaphores are created below, after the views. */
+-    }
+     for (i = 0; i < image_total; ++i) {
+         VkImageViewCreateInfo view_info;
+         swap->images[i] = image_handles[i];
+@@ -3345,27 +3584,25 @@
  {
      gr_vk_dev *dev = vk_device_of(device_handle);
      gr_vk_swap *swap;
@@ -474,7 +963,7 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
  
      swap = (gr_vk_swap *)calloc(1, sizeof(*swap));
      if (!swap)
-@@ -3378,11 +3459,66 @@
+@@ -3378,11 +3615,66 @@
      swap->want_format = desc->format;
      swap->owned_by_sdl = 0;
  
@@ -546,7 +1035,20 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
          free(swap);
          return GR_ERROR_BACKEND;
      }
-@@ -3571,6 +3707,15 @@
+@@ -3484,6 +3776,12 @@
+     dev = swap->device;
+     if (dev->device_wait_idle)
+         dev->device_wait_idle(dev->device);
++    if (dev->submitted > dev->completed_value)
++        dev->completed_value = dev->submitted;
++    if (dev->acquired_swap == swapchain)
++        dev->acquired_swap = GR_NULL_HANDLE;
++    if (dev->submit_swap == swapchain)
++        dev->submit_swap = GR_NULL_HANDLE;
+     old = swap->swapchain;
+     for (i = 0; i < swap->image_count; ++i) {
+         if (!gr_handle_is_null(swap->view_handles[i])) {
+@@ -3571,6 +3869,15 @@
  
      (void)wait_value;
      result = queue->device->queue_present(queue->queue, &info);
@@ -562,19 +1064,112 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
      if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
          return GR_ERROR_NOT_READY;
      if (result != VK_SUCCESS)
-@@ -3597,7 +3742,7 @@
-     VkSemaphore wait_semaphores[4];
+@@ -3594,11 +3901,13 @@
+     gr_vk_dev *dev;
+     VkSubmitInfo info;
+     VkTimelineSemaphoreSubmitInfo timeline;
+-    VkSemaphore wait_semaphores[4];
++    VkSemaphore wait_semaphores[5];
      VkSemaphore signal_semaphores[2];
-     uint64_t wait_values[4];
+-    uint64_t wait_values[4];
 -    uint64_t signal_values[1];
+-    VkPipelineStageFlags wait_stages[4];
++    uint64_t wait_values[5];
 +    uint64_t signal_values[2] = { 0, 0 };
-     VkPipelineStageFlags wait_stages[4];
++    VkPipelineStageFlags wait_stages[5];
++    VkFence submit_fence = VK_NULL_HANDLE;
++    uint32_t fslot = 0;
      gr_vk_swap *acquired = NULL;
      uint32_t wait_total;
-@@ -3738,6 +3883,11 @@
+     uint32_t signal_total = 1;
+@@ -3680,8 +3989,30 @@
+     }
+     timeline.signalSemaphoreValueCount = signal_total;
+ 
++    if (dev->create_fence && dev->wait_for_fences && dev->reset_fences) {
++        fslot = dev->submit_fence_next & 3u;
++        if (!dev->submit_fences[fslot]) {
++            VkFenceCreateInfo fi;
++            memset(&fi, 0, sizeof(fi));
++            fi.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
++            if (dev->create_fence(dev->device, &fi, NULL, &dev->submit_fences[fslot]) != VK_SUCCESS)
++                dev->submit_fences[fslot] = VK_NULL_HANDLE;
++        }
++        if (dev->submit_fences[fslot]) {
++            if (dev->submit_fence_values[fslot] != 0) {
++                if (dev->wait_for_fences(dev->device, 1, &dev->submit_fences[fslot], VK_TRUE, UINT64_MAX) == VK_SUCCESS) {
++                    if (dev->submit_fence_values[fslot] > dev->completed_value)
++                        dev->completed_value = dev->submit_fence_values[fslot];
++                }
++                dev->submit_fence_values[fslot] = 0;
++            }
++            if (dev->reset_fences(dev->device, 1, &dev->submit_fences[fslot]) == VK_SUCCESS)
++                submit_fence = dev->submit_fences[fslot];
++        }
++    }
++
+     {
+-        VkResult submit_result = dev->queue_submit(queue->queue, 1, &info, VK_NULL_HANDLE);
++        VkResult submit_result = dev->queue_submit(queue->queue, 1, &info, submit_fence);
+         if (submit_result != VK_SUCCESS) {
+             char text[160];
+             snprintf(text, sizeof(text),
+@@ -3692,9 +4023,14 @@
+                      (unsigned long long)value);
+             vk_log(NULL, text);
+             fprintf(stderr, "grail-vk: %s\n", text);
++            dev->acquired_swap = GR_NULL_HANDLE;
+             return GR_ERROR_BACKEND;
+         }
+     }
++    if (submit_fence) {
++        dev->submit_fence_values[fslot] = value;
++        dev->submit_fence_next = (fslot + 1u) & 3u;
++    }
+     dev->submitted = value;
+     queue->submitted = value;
+     dev->submit_swap = dev->acquired_swap;
+@@ -3736,8 +4072,46 @@
+     VkResult result;
+     if (!fence)
          return GR_ERROR_INVALID_HANDLE;
-     /* A real timeline wait: vkWaitSemaphores on the queue's timeline, which is the mechanism the
-      * ABI exposes instead of binary semaphores. */
+-    /* A real timeline wait: vkWaitSemaphores on the queue's timeline, which is the mechanism the
+-     * ABI exposes instead of binary semaphores. */
++    {
++        gr_vk_dev *dev = fence->device;
++        int best = -1;
++        uint32_t i;
++        if (value == 0 || value <= dev->completed_value) {
++            fence->value = value;
++            if (out_status) *out_status = GR_OK;
++            return GR_OK;
++        }
++        if (dev->wait_for_fences) {
++            for (i = 0; i < 4u; ++i) {
++                if (dev->submit_fences[i] && dev->submit_fence_values[i] >= value) {
++                    if (best < 0 || dev->submit_fence_values[i] < dev->submit_fence_values[best])
++                        best = (int)i;
++                }
++            }
++        }
++        if (best >= 0) {
++            result = dev->wait_for_fences(dev->device, 1, &dev->submit_fences[best], VK_TRUE, timeout_ns);
++            if (result == VK_TIMEOUT) {
++                if (out_status) *out_status = GR_TIMEOUT;
++                return GR_TIMEOUT;
++            }
++            if (result != VK_SUCCESS) {
++                if (out_status) *out_status = GR_ERROR_BACKEND;
++                return GR_ERROR_BACKEND;
++            }
++            if (dev->submit_fence_values[best] > dev->completed_value)
++                dev->completed_value = dev->submit_fence_values[best];
++            fence->value = value;
++            if (out_status) *out_status = GR_OK;
++            return GR_OK;
++        }
++    }
++    /* Fallback: timeline wait when no matching submit fence is tracked. */
 +    if (!fence->device->wait_semaphores) {
 +        gr_result st = gr_vk_abi_queue_wait_idle(fence->device->graphics_handle);
 +        if (out_status) *out_status = st;
@@ -583,7 +1178,45 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
      memset(&info, 0, sizeof(info));
      info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO;
      info.semaphoreCount = 1;
-@@ -4005,109 +4155,174 @@
+@@ -3752,6 +4126,8 @@
+         if (out_status) *out_status = GR_ERROR_BACKEND;
+         return GR_ERROR_BACKEND;
+     }
++    if (value > fence->device->completed_value)
++        fence->device->completed_value = value;
+     fence->value = value;
+     if (out_status) *out_status = GR_OK;
+     return GR_OK;
+@@ -3776,12 +4152,12 @@
+                                                                  "vkGetPhysicalDeviceMemoryProperties");
+     uint32_t i;
+     if (!get_memory)
+-        return 0;
++        return UINT32_MAX;
+     get_memory(dev->physical, &properties);
+     for (i = 0; i < properties.memoryTypeCount; ++i)
+         if ((bits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & want) == want)
+             return i;
+-    return 0;
++    return UINT32_MAX;
+ }
+ 
+ gr_result gr_vk_abi_buffer_create(gr_handle device_handle, const gr_buffer_desc *desc,
+@@ -3837,6 +4213,13 @@
+     allocate.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+     allocate.allocationSize = requirements.size;
+     allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits, properties);
++    if (allocate.memoryTypeIndex == UINT32_MAX && desc->memory == GR_MEMORY_DEVICE)
++        allocate.memoryTypeIndex = vk_find_memory_type(dev, requirements.memoryTypeBits, 0);
++    if (allocate.memoryTypeIndex == UINT32_MAX) {
++        dev->destroy_buffer(dev->device, buffer->buffer, NULL);
++        free(buffer);
++        return GR_ERROR_BACKEND;
++    }
+     /* A buffer created with SHADER_DEVICE_ADDRESS must have its memory allocated with
+      * MEMORY_ALLOCATE_DEVICE_ADDRESS, or the allocation is invalid (validation said so). */
+     {
+@@ -4005,109 +4388,174 @@
      return GR_OK;
  }
  
@@ -700,9 +1333,9 @@ diff -ruN a/src/grail_vulkan.c b/src/grail_vulkan.c
 +    dev = texture->device;
 +    if (vk_ensure_upload(dev, bytes) != GR_OK)
 +        return GR_ERROR_BACKEND;
-+
-+    memcpy(dev->upload_mapped, rows.data, (size_t)bytes);
  
++    memcpy(dev->upload_mapped, rows.data, (size_t)bytes);
++
 +    if (dev->reset_command_buffer(dev->upload_cmd, 0) != VK_SUCCESS)
 +        return GR_ERROR_BACKEND;
 +    memset(&begin, 0, sizeof(begin));

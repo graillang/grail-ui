@@ -66,6 +66,7 @@ typedef struct atlas_page {
     uint32_t gen;
     uint64_t used_frame;
     int dirty;
+    int full_clear;
     uint32_t dirty_y0;
     uint32_t dirty_y1;
 } atlas_page;
@@ -578,6 +579,8 @@ uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t 
     gr_texture_desc td;
     gr_texture_view_desc vd;
     if (!r || w == 0 || h == 0) return 0;
+    /* Wait for any in-flight GPU work before writing new bindless descriptors into desc_set0. */
+    wait_prior_frame(r);
     for (idx = 1; idx < GUI_MAX_TEX; ++idx) {
         if (!r->textures[idx].live) break;
     }
@@ -606,17 +609,27 @@ uint32_t gui_vk_create_texture(gui_vk *r, uint32_t w, uint32_t h, const uint8_t 
     vd.mip_count = 1;
     vd.layer_count = 1;
     vd.name = s_str("ui_tex_view");
-    if (gr_texture_view_create(r->device, &vd, &r->textures[idx].view) != GR_OK)
+    if (gr_texture_view_create(r->device, &vd, &r->textures[idx].view) != GR_OK) {
+        gr_device_retire(r->device, r->textures[idx].tex, r->last_submit);
+        memset(&r->textures[idx], 0, sizeof(r->textures[idx]));
         return 0;
+    }
     r->textures[idx].bindless = gr_texture_view_bindless_sampled(r->textures[idx].view);
-    if (r->textures[idx].bindless == GR_BINDLESS_INDEX_NONE)
+    if (r->textures[idx].bindless == GR_BINDLESS_INDEX_NONE) {
+        gr_device_retire(r->device, r->textures[idx].view, r->last_submit);
+        gr_device_retire(r->device, r->textures[idx].tex, r->last_submit);
+        memset(&r->textures[idx], 0, sizeof(r->textures[idx]));
         return 0;
+    }
 
     if (rgba) {
         gr_span_u8 span = { rgba, (size_t)w * (size_t)h * 4u };
-        wait_prior_frame(r);
-        if (gr_texture_write(r->textures[idx].tex, 0, 0, 0, 0, w, h, span) != GR_OK)
+        if (gr_texture_write(r->textures[idx].tex, 0, 0, 0, 0, w, h, span) != GR_OK) {
+            gr_device_retire(r->device, r->textures[idx].view, r->last_submit);
+            gr_device_retire(r->device, r->textures[idx].tex, r->last_submit);
+            memset(&r->textures[idx], 0, sizeof(r->textures[idx]));
             return 0;
+        }
     }
     r->textures[idx].w = w;
     r->textures[idx].h = h;
@@ -687,6 +700,7 @@ static void atlas_reset_page(atlas_page *ap)
     ap->gen += 1;
     if (ap->gen == 0) ap->gen = 1;
     ap->dirty = 1;
+    ap->full_clear = 1;
     ap->dirty_y0 = 0;
     ap->dirty_y1 = GUI_ATLAS_H;
 }
@@ -741,7 +755,11 @@ int gui_vk_atlas_pack(gui_vk *r, uint32_t w, uint32_t h, const uint8_t *rgba, gu
     {
         uint32_t by0 = y > 0u ? (y - 1u) : 0u;
         uint32_t by1 = (y + h + 1u) <= GUI_ATLAS_H ? (y + h + 1u) : GUI_ATLAS_H;
-        if (!ap->dirty) {
+        if (ap->full_clear) {
+            ap->dirty = 1;
+            ap->dirty_y0 = 0;
+            ap->dirty_y1 = GUI_ATLAS_H;
+        } else if (!ap->dirty) {
             ap->dirty = 1;
             ap->dirty_y0 = by0;
             ap->dirty_y1 = by1;
@@ -1077,6 +1095,7 @@ static void flush_dirty_atlas(gui_vk *r)
                 gr_texture_write(r->textures[ap->tex_id].tex, 0, 0, 0, 0, GUI_ATLAS_W, GUI_ATLAS_H, full);
             }
             ap->dirty = 0;
+            ap->full_clear = 0;
             ap->dirty_y0 = GUI_ATLAS_H;
             ap->dirty_y1 = 0;
         }
@@ -1095,7 +1114,7 @@ static int record_and_submit(gui_vk *r, gr_handle final_view, gr_handle final_re
     if (gr_cmd_reset(cmd) != GR_OK || gr_cmd_begin(cmd) != GR_OK)
         return -1;
 
-    if (r->glass_count == 0) {
+    if (r->glass_count == 0 || r->scene_view == GR_NULL_HANDLE || r->blur_view[0] == GR_NULL_HANDLE) {
         /* Fast path: no Liquid Glass panels this frame -> render base + overlay
          * directly into final_view, skipping the RGBA16F scene_tex + blit pass. */
         barrier_tex(cmd, final_res, GR_STATE_UNDEFINED, GR_STATE_COLOR_ATTACHMENT);

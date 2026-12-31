@@ -268,6 +268,7 @@ public class GrailActivity extends NativeActivity {
             throw new IllegalStateException(e);
         }
         super.onCreate(state);
+        installCrashLog();
         if (Build.VERSION.SDK_INT >= 33) {
             // Default priority leaves the IME first refusal. Only a committed gesture navigates.
             android.window.OnBackInvokedDispatcher dispatcher = getOnBackInvokedDispatcher();
@@ -997,6 +998,27 @@ public class GrailActivity extends NativeActivity {
         }
     }
 
+    private static volatile boolean crashLogInstalled;
+
+    private void installCrashLog() {
+        if (crashLogInstalled) return;
+        crashLogInstalled = true;
+        final File logFile = new File(getFilesDir(), "stderr.log");
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((th, t) -> {
+            try {
+                java.io.StringWriter sw = new java.io.StringWriter();
+                t.printStackTrace(new java.io.PrintWriter(sw));
+                String msg = "uncaught exception on thread " + (th != null ? th.getName() : "?") + ":\n" + sw;
+                android.util.Log.e("grail", msg);
+                try (FileOutputStream out = new FileOutputStream(logFile, true)) {
+                    out.write(msg.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            } catch (Throwable ignored) {}
+            if (prev != null) prev.uncaughtException(th, t);
+        });
+    }
+
     private static final class Field extends View {
         private Connection connection;
 
@@ -1009,7 +1031,8 @@ public class GrailActivity extends NativeActivity {
         void forget() {
             if (connection == null || connection.sent.isEmpty()) return;
             connection = null;
-            getContext().getSystemService(InputMethodManager.class).restartInput(this);
+            InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+            if (imm != null) imm.restartInput(this);
         }
 
         @Override
@@ -1025,14 +1048,14 @@ public class GrailActivity extends NativeActivity {
                     | EditorInfo.IME_ACTION_SEND;
             info.initialSelStart = 0;
             info.initialSelEnd = 0;
-            connection = new Connection(this);
+            connection = Build.VERSION.SDK_INT >= 34 ? new Connection34(this) : new Connection(this);
             return connection;
         }
     }
 
-    private static final class Connection extends BaseInputConnection {
+    private static class Connection extends BaseInputConnection {
         String sent = "";
-        private final Field field;
+        protected final Field field;
         private int batch;
 
         Connection(Field view) {
@@ -1040,9 +1063,11 @@ public class GrailActivity extends NativeActivity {
             field = view;
         }
 
-        private boolean sync(boolean result) {
+        protected boolean sync(boolean result) {
+            if (field.connection != this) return false;
             if (batch > 0) return result;
             Editable text = getEditable();
+            if (text == null) return result;
             String now = text.toString();
             int same = 0, most = Math.min(now.length(), sent.length());
             while (same < most && now.charAt(same) == sent.charAt(same)) same++;
@@ -1056,54 +1081,126 @@ public class GrailActivity extends NativeActivity {
 
         @Override
         public boolean beginBatchEdit() {
+            if (field.connection != this) return false;
             batch++;
             return true;
         }
 
         @Override
         public boolean endBatchEdit() {
+            if (field.connection != this) return false;
             if (batch > 0) batch--;
-            sync(true);
+            try {
+                sync(true);
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+            }
             return batch > 0;
         }
 
         @Override
         public boolean commitText(CharSequence text, int caret) {
-            return sync(super.commitText(text, caret));
+            if (field.connection != this) return false;
+            try {
+                return sync(super.commitText(text != null ? text : "", caret));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
         }
 
         @Override
         public boolean setComposingText(CharSequence text, int caret) {
-            return sync(super.setComposingText(text, caret));
+            if (field.connection != this) return false;
+            try {
+                return sync(super.setComposingText(text != null ? text : "", caret));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
+        }
+
+        @Override
+        public boolean setComposingRegion(int start, int end) {
+            if (field.connection != this) return false;
+            try {
+                return sync(super.setComposingRegion(start, end));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
+        }
+
+        @Override
+        public boolean finishComposingText() {
+            if (field.connection != this) return false;
+            try {
+                return sync(super.finishComposingText());
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
+        }
+
+        @Override
+        public boolean commitCorrection(android.view.inputmethod.CorrectionInfo info) {
+            if (field.connection != this) return false;
+            try {
+                return sync(super.commitCorrection(info));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
         }
 
         @Override
         public boolean deleteSurroundingText(int before, int after) {
-            if (getEditable().length() == 0) { // text from before the field's memory
-                for (int i = 0; i < before; i++) edit(1, "");
-                return true;
+            if (field.connection != this) return false;
+            try {
+                Editable text = getEditable();
+                if (text == null || text.length() == 0) { // text from before the field's memory
+                    int n = Math.min(Math.max(before, 0), 256);
+                    if (n > 0) edit(n, "");
+                    return true;
+                }
+                return sync(super.deleteSurroundingText(Math.max(before, 0), Math.max(after, 0)));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
             }
-            return sync(super.deleteSurroundingText(before, after));
         }
 
         @Override
         public boolean deleteSurroundingTextInCodePoints(int before, int after) {
-            if (getEditable().length() == 0) return deleteSurroundingText(before, after);
-            return sync(super.deleteSurroundingTextInCodePoints(before, after));
+            if (field.connection != this) return false;
+            try {
+                Editable text = getEditable();
+                if (text == null || text.length() == 0) return deleteSurroundingText(before, after);
+                return sync(super.deleteSurroundingTextInCodePoints(Math.max(before, 0), Math.max(after, 0)));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
         }
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
+            if (event == null || field.connection != this) return false;
             if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_DEL) return deleteSurroundingText(1, 0);
             int c = event.getUnicodeChar();
-            if (code != KeyEvent.KEYCODE_ENTER && c != 0) return commitText(new String(Character.toChars(c)), 1);
+            if (code != KeyEvent.KEYCODE_ENTER && c > 0
+                    && (c & android.view.KeyCharacterMap.COMBINING_ACCENT) == 0
+                    && Character.isValidCodePoint(c)) {
+                return commitText(new String(Character.toChars(c)), 1);
+            }
             return press(code);
         }
 
         @Override
         public boolean performEditorAction(int action) {
+            if (field.connection != this) return false;
             return press(KeyEvent.KEYCODE_ENTER);
         }
 
@@ -1112,6 +1209,24 @@ public class GrailActivity extends NativeActivity {
             key(code);
             field.post(field::forget);
             return true;
+        }
+    }
+
+    private static final class Connection34 extends Connection {
+        Connection34(Field view) {
+            super(view);
+        }
+
+        @Override
+        public boolean replaceText(int start, int end, CharSequence text, int newCursorPosition,
+                android.view.inputmethod.TextAttribute textAttribute) {
+            if (field.connection != this) return false;
+            try {
+                return sync(super.replaceText(start, end, text != null ? text : "", newCursorPosition, textAttribute));
+            } catch (RuntimeException e) {
+                field.post(field::forget);
+                return false;
+            }
         }
     }
 }
